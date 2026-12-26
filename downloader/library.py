@@ -99,7 +99,7 @@ def encode_mp3(source: Path, destination: Path, title: str) -> None:
         with av.open(str(destination), "w", format="mp3") as output:
             output.metadata["title"] = title
             audio = output.add_stream("libmp3lame", rate=44100)
-            audio.cctx.bit_rate = 192000
+            audio.cctx.bit_rate = 320_000
             audio.cctx.layout = "stereo"
             samples = 0
             for frame in media.decode(audio=0):
@@ -148,7 +148,10 @@ def download(link: str, root: Path, category: str, confirm, progress) -> Path:
     with tempfile.TemporaryDirectory(dir=folder, prefix=".yt-") as work:
         progress("Αναζήτηση τίτλου…", None)
         opts = {
-            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "format": "bestaudio/best",
+            # Keep the preferred audio track and source quality, then compare
+            # audio bitrates before yt-dlp's codec and container tie-breakers.
+            "format_sort": ["lang", "quality", "source", "abr"],
             "noplaylist": True,
             "quiet": True,
             "logger": diagnostics.DownloadLog(),

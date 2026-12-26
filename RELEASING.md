@@ -10,7 +10,7 @@ The original script's `Desktop\youtube-downloader\τραγούδια` folder is 
 
 Use a trusted Mac with Python 3.13, Tk, `makensis` (Homebrew), GitHub CLI with repository and workflow access, and the virtual environment described in the README. Keep the 32-byte Ed25519 seed at `~/.config/yt-downloader/updates.key` private, with a secure backup outside the project. Its public half is pinned in the installer. Losing the seed requires redistributing a new base installer. Never place the seed in a GitHub secret, workflow input or release asset.
 
-1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.6`. Commit and push the changes to main.
+1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.7`. Commit and push the changes to main.
 2. Run the following in a clean checkout.
 
 ```sh

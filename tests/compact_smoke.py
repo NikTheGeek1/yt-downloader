@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 from unittest.mock import patch
 
-from downloader import gui, library, usb
+from downloader import __version__, gui, library, usb
 
 
 def usb_smoke(app, root, capture):
@@ -259,7 +259,9 @@ def exercise(window, root, capture=None):
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
         if capture:
             capture(window, "download")
-        app.checked("1.0.6", False)
+        major, minor, patch_number = __version__.split(".")
+        upcoming = f"{major}.{minor}.{int(patch_number) + 1}"
+        app.checked(upcoming, False)
         assert app.update_dialog is None and app.prompt_due
         app.progress("Μετατροπή σε MP3…", None)
         assert str(app.bar["mode"]) == "indeterminate"
@@ -275,7 +277,7 @@ def exercise(window, root, capture=None):
         assert prompt and prompt.winfo_ismapped() and prompt.title() == "Νέα ενημέρωση"
         assert not app.prompt_due
         assert any(
-            "1.0.6" in label.cget("text")
+            upcoming in label.cget("text")
             for label in prompt.winfo_children()
             if isinstance(label, tk.Label)
         )
