@@ -1,0 +1,61 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check
+        type: string
+        required: true
+      live:
+        description: Check the published OTA feed too
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download $env:TAG -p YT-Downloader-Setup.exe -p SHA256SUMS.txt
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          $hash = (Get-FileHash YT-Downloader-Setup.exe).Hash
+          if (!(Select-String -Quiet -Path SHA256SUMS.txt -Pattern "^$hash  YT-Downloader-Setup.exe$")) { throw 'SHA mismatch' }
+      - name: Install for the current user
+        run: |
+          $p = Start-Process .\YT-Downloader-Setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw 'Installer failed' }
+          "INSTALL=$env:LOCALAPPDATA\Programs\YTDownloader" >> $env:GITHUB_ENV
+      - name: Verify the installed GUI, audio and updates
+        env:
+          LIVE: ${{ inputs.live }}
+        run: |
+          $extra = @()
+          if ($env:LIVE -eq 'true') { $extra += '--live' }
+          & "$env:INSTALL\base\python\python.exe" -I -B -X utf8 tests/windows_smoke.py @extra
+          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+      - name: Open and close from the Desktop shortcut
+        run: |
+          $link = Join-Path ([Environment]::GetFolderPath("Desktop")) "YT Downloader.lnk"
+          Start-Process $link
+          for ($i=0; $i -lt 50; $i++) {
+            Start-Sleep 1
+            $app = Get-Process -Name pythonw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "YT Downloader" }
+            if ($app -and (Test-Path "$env:INSTALL\started")) { break }
+          }
+          if (!$app -or !(Test-Path "$env:INSTALL\started")) { throw 'GUI did not start' }
+          if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Close failed' }
+          if ($app.ExitCode) { throw 'Abnormal exit' }
+          Start-Sleep 2
+          $p = Start-Process "$env:INSTALL\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path $link) -or (Test-Path "$env:INSTALL\base")) { throw 'Uninstall failed' }
+      - name: Report startup errors
+        if: failure()
+        run: |
+          if (Test-Path "$env:INSTALL\desktop.log") { Get-Content "$env:INSTALL\desktop.log" }

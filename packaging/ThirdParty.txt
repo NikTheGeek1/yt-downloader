@@ -1,0 +1,9 @@
+YT Downloader uses CPython, Tcl/Tk, yt-dlp, yt-dlp-ejs, Deno, PyNaCl and PyAV.
+The distributions retain their copyright and license notices in the application
+and Python folders, including the .dist-info directories.
+
+The PyAV 19.1.0 wheel includes FFmpeg 9.1 libraries (https://ffmpeg.org/).
+Source, patches, build scripts and dependency checksums are available at
+https://github.com/PyAV-Org/pyav-ffmpeg/tree/9.1-2 and in the source archive
+on the release page https://github.com/NikTheGeek1/yt-downloader/releases .
+The libraries are provided without warranty. See the accompanying license texts.
