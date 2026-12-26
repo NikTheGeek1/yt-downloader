@@ -195,7 +195,7 @@ def test_disconnect_after_copy_keeps_source_and_retry_deduplicates(folders):
     assert len(list(drive.root.rglob("*.mp3"))) == 1
 
 
-def test_original_changed_after_confirmation(folders):
+def test_original_changed_after_scan(folders):
     local, drive = folders
     src = put(local / "Λαικα/a.mp3")
     batch = usb.songs(local)

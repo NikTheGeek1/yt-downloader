@@ -65,7 +65,7 @@ class App:
         self.busy = False
         self.moving = False
         self.recovering = False
-        self.usb_dialog = None
+        self.usb_picker = None
         self.checking = False
         self.restart = False
         self.pending = None
@@ -620,62 +620,41 @@ class App:
         self.bar.stop()
         self.hide_notice()
         if not batch or not drives:
-            messagebox.showinfo(
-                "Μεταφορά στο USB",
-                "Συνδέστε το USB και δοκιμάστε ξανά."
-                if batch
-                else "Δεν υπάρχουν τραγούδια στις τέσσερις κατηγορίες.",
-                parent=self.window,
-            )
             self.finish_usb()
+            self.notice("Συνδέστε το USB." if batch else "Δεν υπάρχουν τραγούδια.")
             return
-        px = self.px
-        dialog = self.usb_dialog = self.dialog("Μεταφορά στο USB")
-        count = len(batch)
-        title = "Μεταφορά 1 τραγουδιού" if count == 1 else f"Μεταφορά {count} τραγουδιών"
-        tk.Label(dialog, text=title, bg=WHITE, fg=NAVY, font=(self.font, 13, "bold")).pack(anchor="w")
-        normal = (self.font, 12)
         if len(drives) == 1:
-            tk.Label(
-                dialog, text=drives[0].label, bg=WHITE, fg=NAVY, font=normal, wraplength=px(270)
-            ).pack(anchor="w", pady=(px(5), 0))
-        else:
-            choice = ttk.Combobox(
-                dialog, values=[d.label for d in drives], state="readonly", font=normal
-            )
-            choice.set("Επιλέξτε USB")
-            choice.pack(fill="x", pady=(px(8), 0))
-        tk.Label(
-            dialog,
-            text="Τα τραγούδια θα αφαιρεθούν από\nτον υπολογιστή. Αν υπάρχει ίδιο όνομα,\nθα μείνει το αρχείο του USB.",
-            bg=WHITE,
-            fg=NAVY,
-            font=(self.font, 11),
-            justify="left",
-        ).pack(anchor="w", pady=(px(10), px(16)))
+            self.transfer(drives[0], batch)
+            return
 
-        def confirm():
-            index = 0 if len(drives) == 1 else choice.current()
-            if index < 0:
-                return
-            dialog.destroy()
-            self.usb_dialog = None
-            self.transfer(drives[index], batch)
-
-        actions = tk.Frame(dialog, bg=WHITE)
-        actions.pack(fill="x")
+        # Use the button's space only when there is a real choice to make.
+        picker = self.usb_picker = tk.Frame(self.window, bg=PAPER)
+        picker.place(in_=self.usb_button, relwidth=1, relheight=1)
         cancel = ttk.Button(
-            actions, text="Ακύρωση", style="Later.TButton", width=-1, command=self.finish_usb
+            picker, text="Ακύρωση", style="Later.TButton", width=-1, command=self.finish_usb
         )
-        cancel.pack(side="left", fill="y", padx=(0, px(8)))
-        move = ttk.Button(actions, text="Μεταφορά", style="USB.Genre.TButton", command=confirm)
-        move.pack(side="right", fill="both", expand=True)
-        if len(drives) > 1:
-            move.configure(state="disabled")
-            choice.bind("<<ComboboxSelected>>", lambda e: move.configure(state="normal"))
-        dialog.protocol("WM_DELETE_WINDOW", self.finish_usb)
-        dialog.bind("<Escape>", lambda e: self.finish_usb())
-        self.present(dialog, cancel)
+        cancel.pack(side="right", fill="y", padx=(self.px(8), 0))
+        choice = ttk.Combobox(
+            picker, values=[d.label for d in drives], state="readonly", font=(self.font, 12), width=1
+        )
+        choice.set("Επιλέξτε USB")
+        choice.pack(fill="both", expand=True)
+
+        def selected(event):
+            index = choice.current()
+            if index >= 0:
+                self.hide_usb_picker()
+                self.transfer(drives[index], batch)
+
+        choice.bind("<<ComboboxSelected>>", selected)
+        choice.bind("<MouseWheel>", lambda e: "break")
+        choice.bind("<Escape>", lambda e: self.finish_usb())
+        choice.focus_set()
+
+    def hide_usb_picker(self):
+        if self.usb_picker:
+            self.usb_picker.destroy()
+            self.usb_picker = None
 
     def transfer(self, drive, batch):
         self.progress("USB", 0)
@@ -728,9 +707,7 @@ class App:
             self.finish_usb(count)
 
     def finish_usb(self, count=0, error=None, ejected=False):
-        if self.usb_dialog:
-            self.usb_dialog.destroy()
-            self.usb_dialog = None
+        self.hide_usb_picker()
         moved = "Μεταφέρθηκε 1 τραγούδι." if count == 1 else f"Μεταφέρθηκαν {count} τραγούδια."
         if error:
             diagnostics.report("library", error)
@@ -969,7 +946,7 @@ class App:
             self.update_dialog = None
 
     def close(self, restart=False):
-        if self.busy:
+        if self.busy and not self.usb_picker:
             message = "Περιμένετε να ολοκληρωθεί η λήψη."
             if self.recovering:
                 message = "Περιμένετε να ολοκληρωθεί η ανάκτηση."

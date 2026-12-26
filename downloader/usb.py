@@ -279,6 +279,6 @@ def move(drive: Drive, batch: list[Song], progress) -> int:
         done += song.size
         progress(index + 1, int(100 * done / total) if total else 100)
     if batch and songs(batch[0].source.parent.parent):
-        # A file added after confirmation was outside the approved transfer.
+        # A file added after the initial scan belongs to the next transfer.
         raise SongsRemaining()
     return len(batch)
