@@ -1,0 +1,28 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "events": {
+      ".indexOn": ["device", "received", "stage"],
+      "$slot": {
+        ".write": "!data.exists() && newData.exists() && newData.child('slot').isNumber() && $slot === newData.child('slot').val() + '' && newData.child('slot').val() % 5000 === 0 && newData.child('slot').val() >= now - 180000 && newData.child('slot').val() <= now + 180000",
+        ".validate": "newData.hasChildren(['received', 'slot', 'time', 'device', 'session', 'version', 'system', 'engine', 'stage', 'level', 'reason', 'error', 'code', 'trace'])",
+        "slot": { ".validate": "newData.isNumber()" },
+        "received": { ".validate": "newData.val() === now" },
+        "time": { ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() < 9999999999999" },
+        "device": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{12}$/)" },
+        "session": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{12}$/)" },
+        "version": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{5,20}$/)" },
+        "system": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{1,24}$/)" },
+        "engine": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{1,24}$/)" },
+        "stage": { ".validate": "newData.isString() && newData.val().matches(/^(startup|launcher|rollback|extract|download|convert|save|library|ui|update|worker|python|test)$/)" },
+        "level": { ".validate": "newData.isString() && newData.val().matches(/^(warning|error|fatal)$/)" },
+        "reason": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9_]{1,40}$/)" },
+        "error": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_]{1,60}$/)" },
+        "code": { ".validate": "newData.isNumber() && newData.val() >= -4294967296 && newData.val() <= 4294967296" },
+        "trace": { ".validate": "newData.isString() && newData.val().length <= 220 && newData.val().matches(/^[A-Za-z_0-9:,.-]+$/)" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

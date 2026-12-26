@@ -8,6 +8,7 @@ import shutil
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path, PureWindowsPath
@@ -15,6 +16,8 @@ from zipfile import ZipFile
 
 import certifi
 from nacl.signing import VerifyKey
+
+from . import diagnostics
 
 RELEASES = "https://github.com/NikTheGeek1/yt-downloader/releases"
 FEED = RELEASES + "/latest/download/latest.json"
@@ -157,7 +160,8 @@ def candidates(root):
                 release = verify((kit / "latest.json").read_bytes())
                 if kit.name == release["version"] and version(kit.name) > version(original["version"]):
                     kits.append((kit, release))
-            except Exception:
+            except Exception as exc:
+                diagnostics.report("launcher", exc)
                 logging.exception("Ignoring damaged update %s", kit)
     kits.sort(key=lambda pair: version(pair[0].name), reverse=True)
     return [*kits, (base, original)]
@@ -210,8 +214,12 @@ def launch(root):
                     return True
                 if code == 0:
                     return False
+            diagnostics.report(
+                "rollback" if kit != root / "base" else "launcher", level="fatal", code=code
+            )
             logging.error("Exit %s from %s", code, kit)
-        except OSError:
+        except OSError as exc:
+            diagnostics.report("launcher", exc, level="fatal")
             logging.exception("Could not start %s", kit)
         if kit == root / "base":
             raise RuntimeError("The installed application could not start")
@@ -230,5 +238,7 @@ def supervise(root):
 
             windll.user32.MessageBoxW(None, "Η εφαρμογή είναι ήδη ανοιχτή.", "YT Downloader", 64)
             return
+        if diagnostics.ROOT:
+            threading.Thread(target=diagnostics.worker, daemon=True).start()
         while launch(root):
             pass

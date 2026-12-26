@@ -9,3 +9,4 @@ dist/
 *.key
 *.pem
 .env*
+firebase-debug*.log

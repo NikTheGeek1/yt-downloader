@@ -15,6 +15,10 @@ def main():
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    from downloader import diagnostics
+
+    if sys.argv[1:2] in (["--launch"], ["--desktop"]):
+        diagnostics.configure(directory)
     from downloader import __version__, updates
 
     if sys.argv[1:] == ["--launch"]:
@@ -59,6 +63,9 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:
+        from downloader import diagnostics
+
+        diagnostics.report("startup", sys.exception(), level="fatal")
         logging.exception("Desktop startup failed")
         if sys.argv[1:] == ["--launch"]:
             from ctypes import windll

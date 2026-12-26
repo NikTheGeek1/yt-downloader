@@ -82,6 +82,10 @@ def assemble():
     (python / "Scripts").mkdir(exist_ok=True)
     (app / "bin/deno.exe").rename(python / "Scripts/deno.exe")
     shutil.rmtree(app / "bin")
+    # Console scripts are unused. Their RECORD entries vary with the build host.
+    for record in app.glob("*.dist-info/RECORD"):
+        rows = record.read_bytes().splitlines(keepends=True)
+        record.write_bytes(b"".join(row for row in rows if not row.startswith(b"bin/")))
     (app / ".lock").unlink(missing_ok=True)
     for path in list(app.iterdir()):
         if path.name in ("av", "av.libs", "deno") or path.name.startswith(("av-", "deno-")):
@@ -110,10 +114,8 @@ def package(source, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--key", type=Path, default=Path.home() / ".config/yt-downloader/updates.key")
+    parser.add_argument("--signed", type=Path, help="Reproduce a locally signed release in CI")
     args = parser.parse_args()
-    key = SigningKey(args.key.read_bytes())
-    if key.verify_key != updates.KEY:
-        raise ValueError("Key does not match the installed verification key")
     updates.version(__version__)
     DIST.mkdir(exist_ok=True)
     assemble()
@@ -123,9 +125,17 @@ def main():
         "app": package(BASE / "app", DIST / "app.zip"),
         "runtime": package(BASE / "python", DIST / "runtime.zip"),
     }
-    signature = key.sign(updates.canonical(release)).signature.hex()
-    data = json.dumps({"release": release, "signature": signature}, indent=2).encode()
-    updates.verify(data)
+    if args.signed:
+        data = args.signed.read_bytes()
+    else:
+        key = SigningKey(args.key.read_bytes())
+        if key.verify_key != updates.KEY:
+            raise ValueError("Key does not match the installed verification key")
+        signature = key.sign(updates.canonical(release)).signature.hex()
+        data = json.dumps({"release": release, "signature": signature}, indent=2).encode()
+    if updates.verify(data) != release:
+        print(release)
+        raise ValueError("Rebuilt archives differ from the signed release")
     for folder in (DIST, BASE):
         (folder / "latest.json").write_bytes(data)
     subprocess.run(

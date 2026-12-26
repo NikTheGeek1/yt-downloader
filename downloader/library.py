@@ -13,6 +13,8 @@ import av
 import yt_dlp
 from yt_dlp.utils import sanitize_filename
 
+from . import diagnostics
+
 # Keep existing folder spellings compatible with the original library.
 CATEGORIES = {
     "Δημοτικά": "Δημοτικά",
@@ -149,7 +151,7 @@ def download(link: str, root: Path, category: str, confirm, progress) -> Path:
             "format": "bestaudio[ext=m4a]/bestaudio/best",
             "noplaylist": True,
             "quiet": True,
-            "no_warnings": True,
+            "logger": diagnostics.DownloadLog(),
             "noprogress": True,
             "fixup": "never",
             "socket_timeout": 25,
@@ -161,7 +163,11 @@ def download(link: str, root: Path, category: str, confirm, progress) -> Path:
         if deno.is_file():
             opts["js_runtimes"] = {"deno": {"path": str(deno)}}
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False, process=False)
+            try:
+                info = ydl.extract_info(url, download=False, process=False)
+            except Exception as exc:
+                diagnostics.report("extract", exc)
+                raise
             if info.get("_type", "video") != "video" or info.get("is_live"):
                 raise ValueError("Επιλέξτε ένα βίντεο που δεν είναι σε ζωντανή μετάδοση.")
             title = info["title"]
@@ -173,5 +179,13 @@ def download(link: str, root: Path, category: str, confirm, progress) -> Path:
             source = Path(result["requested_downloads"][0]["filepath"])
         progress("Μετατροπή σε MP3…", None)
         encoded = Path(work) / "encoded.tmp"
-        encode_mp3(source, encoded, title)
-        return save_copy(encoded, folder, title)
+        try:
+            encode_mp3(source, encoded, title)
+        except Exception as exc:
+            diagnostics.report("convert", exc)
+            raise
+        try:
+            return save_copy(encoded, folder, title)
+        except Exception as exc:
+            diagnostics.report("save", exc)
+            raise

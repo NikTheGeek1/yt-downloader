@@ -12,7 +12,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, library, updates
+from . import __version__, diagnostics, library, updates
 
 NAVY = "#182941"
 BLUE = "#155ccc"
@@ -75,6 +75,7 @@ class App:
         if os.name == "nt":
             window.iconbitmap(str(Path(__file__).with_name("music.ico")))
         self.set_pin()
+        window.report_callback_exception = self.callback_error
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.layout()
         self.reload()
@@ -189,6 +190,10 @@ class App:
         label(footer, color=MUTED, textvariable=self.update_status).pack(side="left", padx=px(12))
         self.update_button = ttk.Button(footer, text="Έλεγχος ενημερώσεων", command=self.check)
         self.update_button.pack(side="right")
+        if self.install and diagnostics.ROOT:
+            ttk.Button(footer, text="Διαγνωστικά", command=self.diagnostic_settings).pack(
+                side="right", padx=px(5)
+            )
         body = tk.Frame(self.window, bg=PAPER, padx=px(23))
         body.pack(fill="both", expand=True)
         tools = tk.Frame(body, bg=PAPER)
@@ -225,6 +230,23 @@ class App:
         self.table.bind("<Double-1>", lambda e: self.play() if self.table.identify_row(e.y) else None)
         self.table.bind("<Return>", lambda e: self.play())
         self.table.bind("<Delete>", lambda e: self.delete())
+
+    def callback_error(self, kind, value, tb):
+        diagnostics.report("ui", value)
+        messagebox.showerror("Σφάλμα", str(value)[:650], parent=self.window)
+
+    def diagnostic_settings(self):
+        state = "Ενεργή" if diagnostics.enabled() else "Ανενεργή"
+        consent = messagebox.askyesnocancel(
+            "Αποστολή διαγνωστικών",
+            f"Αποστολή διαγνωστικών · {state}\nΚωδικός υποστήριξης · {diagnostics.device()}\n\n"
+            "Σε περίπτωση προβλήματος αποστέλλονται τεχνικοί κωδικοί σφαλμάτων, εκδόσεις και ο τυχαίος "
+            "κωδικός υποστήριξης στο Firebase. Δεν περιλαμβάνονται σύνδεσμοι, τραγούδια ή διαδρομές αρχείων."
+            "\n\nΝα αποστέλλονται διαγνωστικά;",
+            parent=self.window,
+        )
+        if consent is not None:
+            diagnostics.set_enabled(consent)
 
     def reload(self):
         self.location.configure(text=str(self.folder))
@@ -409,9 +431,10 @@ class App:
             button.configure(state="normal")
         self.reload()
         if error:
-            self.error(error)
+            self.error(error, "download")
 
-    def error(self, exc):
+    def error(self, exc, stage="library"):
+        diagnostics.report(stage, exc)
         messagebox.showerror("Σφάλμα", str(exc)[:650], parent=self.window)
 
     def check(self):
@@ -434,7 +457,8 @@ class App:
                     lambda pct: self.post(self.update_status.set, f"Ενημέρωση  ·  {pct}%"),
                 )
                 self.post(self.checked, new, False)
-            except Exception:
+            except Exception as exc:
+                diagnostics.report("update", exc)
                 LOG.exception("Automatic update failed")
                 self.post(self.checked, None, True)
 
