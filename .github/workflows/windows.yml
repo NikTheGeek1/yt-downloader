@@ -53,24 +53,7 @@ jobs:
             if ($app -and (Test-Path "$env:INSTALL\started")) { break }
           }
           if (!$app -or !(Test-Path "$env:INSTALL\started")) { throw 'GUI did not start' }
-          Add-Type -AssemblyName System.Drawing
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public class WindowBounds {
-              [DllImport("dwmapi.dll")]
-              public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, [Out] int[] rect, int size);
-          }
-          '@
-          $rect = [int[]]::new(4)
-          if ([WindowBounds]::DwmGetWindowAttribute($app.MainWindowHandle, 9, $rect, 16)) { throw 'No window bounds' }
-          $bounds = [System.Drawing.Rectangle]::FromLTRB($rect[0], $rect[1], $rect[2], $rect[3])
-          $bmp = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save("$env:RUNNER_TEMP\desktop.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          $graphics.Dispose()
-          $bmp.Dispose()
+          ./tests/capture-window.ps1 -WindowHandle ($app.MainWindowHandle.ToInt64()) -Name desktop
           if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Close failed' }
           if ($app.ExitCode) { throw 'Abnormal exit' }
           Start-Sleep 2
@@ -80,7 +63,10 @@ jobs:
         if: always()
         with:
           name: windows-preview
-          path: ${{ runner.temp }}/desktop.png
+          path: |
+            ${{ runner.temp }}/desktop.png
+            ${{ runner.temp }}/download.png
+            ${{ runner.temp }}/restart.png
           retention-days: 3
       - name: Check auto-upgrade from the first installer
         if: inputs.live && inputs.tag != 'v1.0.0'

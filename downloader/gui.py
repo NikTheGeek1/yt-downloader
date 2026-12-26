@@ -53,6 +53,8 @@ class App:
         self.checking = False
         self.restart = False
         self.pending = None
+        self.prompt_due = False
+        self.update_dialog = None
         self.timer = None
         self.last_clipboard = ""
         self.settings = preferences()
@@ -64,9 +66,8 @@ class App:
         self.link = tk.StringVar()
         self.search = tk.StringVar()
         self.pin = tk.BooleanVar(value=True)
-        self.status = tk.StringVar()
+        self.status = tk.StringVar(value="0%")
         self.notice_timer = None
-        self.update_status = tk.StringVar()
         window.title("YT Downloader")
         window.configure(bg=PAPER)
         self.scale = window.winfo_fpixels("1i") / 96 if os.name == "nt" else 1
@@ -102,16 +103,6 @@ class App:
         )
         style.map("TEntry", bordercolor=[("focus", BLUE)])
         style.configure(
-            "TMenubutton",
-            font=normal,
-            padding=(px(8), px(7)),
-            borderwidth=0,
-            background="#e4ebf6",
-            foreground=NAVY,
-            arrowcolor=NAVY,
-        )
-        style.map("TMenubutton", background=[("active", "#d4e0f2")])
-        style.configure(
             "Genre.TButton",
             font=bold,
             background=BLUE,
@@ -138,14 +129,15 @@ class App:
         style.configure(
             "Horizontal.TProgressbar",
             background="#147854",
-            troughcolor="#dce4ef",
-            borderwidth=0,
+            troughcolor="#d6e0ef",
+            bordercolor="#93a6c1",
+            borderwidth=1,
             lightcolor="#147854",
             darkcolor="#147854",
-            thickness=px(7),
+            thickness=px(16),
         )
 
-        # Let Tk fit the window to the controls. Only the list grows with the library.
+        # Reserve the same space for progress and tracks before, during and after a download.
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(4, weight=1)
         row = tk.Frame(self.window, bg=PAPER)
@@ -167,13 +159,15 @@ class App:
         self.placeholder.bind("<Button-1>", lambda e: self.entry.focus_set())
         self.link.trace_add("write", self.link_changed)
         self.link_changed()
-        self.options = tk.Menu(
-            self.window, tearoff=False, font=normal, postcommand=self.populate_options
-        )
-        self.menu_button = ttk.Menubutton(row, text="Μενού", menu=self.options, width=-1)
-        self.menu_button.grid(row=0, column=1, sticky="ns", padx=(px(7), 0))
-        self.window.bind("<Control-f>", self.show_search)
-        self.window.bind("<Control-F>", self.show_search)
+        for shortcut in ("<Control-f>", "<Control-F>"):
+            self.window.bind(shortcut, self.show_search)
+        self.window.bind("<Control-o>", lambda e: self.open_folder())
+        self.window.bind("<Control-Shift-O>", lambda e: self.choose())
+        self.window.bind("<Control-t>", self.toggle_pin)
+        if self.install:
+            self.window.bind("<F5>", lambda e: self.check(manual=True))
+            if diagnostics.ROOT:
+                self.window.bind("<F1>", lambda e: self.diagnostic_settings())
 
         self.choices = tk.Frame(self.window, bg=PAPER)
         self.choices.grid(row=1, column=0, sticky="ew", padx=px(10), pady=(px(8), px(10)))
@@ -198,17 +192,19 @@ class App:
 
         self.feedback = tk.Frame(self.window, bg=PAPER)
         self.feedback.grid(row=2, column=0, sticky="ew", padx=px(10), pady=(0, px(8)))
+        self.feedback.columnconfigure(0, weight=1)
+        self.bar = ttk.Progressbar(self.feedback, mode="determinate", length=px(50))
+        self.bar.grid(row=0, column=0, sticky="ew")
         tk.Label(
             self.feedback,
             textvariable=self.status,
             font=normal,
             foreground=NAVY,
             bg=PAPER,
-            width=1,
-            anchor="w",
-        ).pack(fill="x")
-        self.bar = ttk.Progressbar(self.feedback, mode="determinate")
-        self.feedback.grid_remove()
+            anchor="e",
+            padx=0,
+            pady=0,
+        ).grid(row=0, column=1, sticky="e", padx=(px(8), 0))
 
         self.search_row = tk.Frame(self.window, bg=PAPER)
         self.search_row.grid(row=3, column=0, sticky="ew", padx=px(10), pady=(0, px(7)))
@@ -221,7 +217,7 @@ class App:
         self.search_entry.bind("<Escape>", self.hide_search)
         self.search_row.grid_remove()
 
-        self.library_frame = tk.Frame(self.window, bg=WHITE)
+        self.library_frame = tk.Frame(self.window, bg=WHITE, height=px(33) * 5 + 4)
         self.library_frame.grid(row=4, column=0, sticky="nsew", padx=px(10), pady=(0, px(10)))
         # A stretched Treeview otherwise widens the whole window when its scrollbar appears.
         self.library_frame.grid_propagate(False)
@@ -236,6 +232,7 @@ class App:
         self.scroll.grid(row=0, column=1, sticky="ns")
         self.table.configure(yscrollcommand=self.scroll_tracks)
         self.table.grid(row=0, column=0, sticky="nsew")
+        self.empty = tk.Label(self.library_frame, font=normal, fg=MUTED, bg=WHITE)
         self.menu = tk.Menu(self.window, tearoff=False, font=normal)
         self.menu.add_command(label="Αναπαραγωγή", command=self.play)
         self.menu.add_command(label="Διαγραφή…", command=self.delete)
@@ -250,8 +247,13 @@ class App:
         self.tip = self.tip_timer = self.hovered = None
         self.window.update_idletasks()
         self.min_width = max(px(320), self.choices.winfo_reqwidth() + px(20))
-        self.controls_height = row.winfo_reqheight() + self.choices.winfo_reqheight() + px(28)
-        self.window.minsize(self.min_width, self.controls_height)
+        self.controls_height = (
+            row.winfo_reqheight()
+            + self.choices.winfo_reqheight()
+            + self.feedback.winfo_reqheight()
+            + px(36)
+        )
+        self.fit_controls()
 
     def scroll_tracks(self, first, last):
         self.scroll.set(first, last)
@@ -261,12 +263,9 @@ class App:
             self.scroll.grid_remove()
 
     def fit_controls(self):
-        height = self.controls_height
-        for row in (self.feedback, self.search_row):
-            if row.winfo_manager():
-                height += row.winfo_reqheight() + self.px(8)
-        if self.files:
-            height += self.px(47)
+        height = self.controls_height + self.px(33) * 2 + self.px(10) + 4
+        if self.search_row.winfo_manager():
+            height += self.search_row.winfo_reqheight() + self.px(7)
         self.window.minsize(self.min_width, height)
 
     def link_changed(self, *_):
@@ -277,36 +276,9 @@ class App:
         if self.notice_timer and not self.busy:
             self.hide_notice()
 
-    def populate_options(self):
-        menu = self.options
-        menu.delete(0, "end")
-        available = "disabled" if self.busy else "normal"
-        menu.add_command(label="Επικόλληση", accelerator="Ctrl+V", command=self.paste, state=available)
-        menu.add_command(
-            label="Αναζήτηση",
-            accelerator="Ctrl+F",
-            command=self.show_search,
-            state="normal" if self.files else "disabled",
-        )
-        menu.add_separator()
-        menu.add_command(label="Άνοιγμα φακέλου", command=self.open_folder)
-        menu.add_command(label="Αλλαγή φακέλου…", command=self.choose, state=available)
-        menu.add_checkbutton(label="Πάντα μπροστά", variable=self.pin, command=self.set_pin)
-        if self.install:
-            menu.add_separator()
-            if diagnostics.ROOT:
-                menu.add_command(label="Διαγνωστικά…", command=self.diagnostic_settings)
-            if self.pending:
-                menu.add_command(label="Επανεκκίνηση τώρα", command=self.check, state=available)
-            else:
-                menu.add_command(
-                    label="Έλεγχος ενημερώσεων",
-                    command=lambda: self.check(manual=True),
-                    state="disabled" if self.checking or self.busy else "normal",
-                )
-            menu.add_command(
-                label=f"v{__version__}   {self.update_status.get()}".strip(), state="disabled"
-            )
+    def toggle_pin(self, event):
+        self.pin.set(not self.pin.get())
+        self.set_pin()
 
     def show_search(self, event=None):
         if self.files:
@@ -406,15 +378,18 @@ class App:
                 tags=("odd" if count % 2 else "even",),
             )
             count += 1
-        if self.files:
-            self.library_frame.grid()
-            self.library_frame.configure(height=self.px(33) * min(len(self.files), 6) + 4)
+        if count:
+            self.empty.place_forget()
         else:
-            self.library_frame.grid_remove()
+            self.empty.configure(text="Δεν βρέθηκαν τραγούδια" if term else "Δεν υπάρχουν τραγούδια")
+            self.empty.place(relx=0.5, rely=0.5, anchor="center")
+        if not self.files:
             self.search_row.grid_remove()
         self.fit_controls()
 
     def choose(self):
+        if self.busy:
+            return
         selected = filedialog.askdirectory(
             parent=self.window,
             title="Επιλογή βιβλιοθήκης",
@@ -524,7 +499,7 @@ class App:
         return answer.result()
 
     def start(self, category):
-        if self.busy:
+        if self.busy or self.update_dialog:
             return
         if not self.link.get().strip():
             self.paste()
@@ -535,10 +510,7 @@ class App:
             return
         self.busy = True
         self.hide_notice()
-        self.feedback.grid()
-        self.bar.pack(fill="x", pady=(self.px(3), 0))
-        self.status.set("Αναζήτηση…")
-        self.window.after_idle(self.fit_controls)
+        self.progress("Αναζήτηση…", None)
         for button in [*self.buttons, self.entry]:
             button.configure(state="disabled")
 
@@ -551,7 +523,7 @@ class App:
                     self.confirm,
                     lambda *args: self.post(self.progress, *args),
                 )
-                self.post(self.finish, f"Αποθηκεύτηκε · {category}", None, path)
+                self.post(self.finish, "Αποθηκεύτηκε", None, path)
             except library.Cancelled:
                 self.post(self.finish, "Η λήψη ακυρώθηκε.", None)
             except Exception as exc:
@@ -561,34 +533,34 @@ class App:
 
     def progress(self, text, amount):
         if amount is None:
-            self.bar.configure(mode="indeterminate")
-            self.bar.start()
+            if str(self.bar["mode"]) != "indeterminate":
+                self.bar.configure(mode="indeterminate", value=0)
+                self.bar.start()
             self.status.set(text)
         else:
             self.bar.stop()
             self.bar.configure(mode="determinate", value=amount)
-            self.status.set(f"{text}  ·  {amount:.0f}%")
+            self.status.set(f"{amount:.0f}%")
 
     def hide_notice(self):
         if self.notice_timer:
             self.window.after_cancel(self.notice_timer)
             self.notice_timer = None
-        self.feedback.grid_remove()
-        self.fit_controls()
+        self.status.set("0%")
+        self.bar.configure(mode="determinate", value=0)
 
-    def notice(self, text):
+    def notice(self, text, *, complete=False):
         if not self.busy:
             self.hide_notice()
             self.status.set(text)
-            self.feedback.grid()
-            self.window.after_idle(self.fit_controls)
+            if complete:
+                self.bar.configure(value=100)
             self.notice_timer = self.window.after(4000, self.hide_notice)
 
     def finish(self, text, error, saved=None):
         self.busy = False
         self.bar.stop()
-        self.bar.pack_forget()
-        self.notice(text)
+        self.notice(text, complete=saved is not None)
         for button in [*self.buttons, self.entry]:
             button.configure(state="normal")
         if saved:
@@ -601,6 +573,8 @@ class App:
             self.table.see(item)
         if error:
             self.error(error, "download")
+        if self.prompt_due:
+            self.show_update()
 
     def error(self, exc, stage="library"):
         diagnostics.report(stage, exc)
@@ -616,24 +590,24 @@ class App:
 
     def check(self, manual=False):
         if self.pending:
-            self.close(restart=True)
+            if manual:
+                self.show_update()
             return
         if self.checking or not self.install:
             return
         if self.timer:
             self.window.after_cancel(self.timer)
+            self.timer = None
         self.checking = True
-        self.update_status.set("Έλεγχος…")
         if manual:
             self.notice("Έλεγχος ενημερώσεων…")
 
+        def progress(pct):
+            self.post(self.update_progress, pct)
+
         def work():
             try:
-                new = updates.stage(
-                    self.install,
-                    __version__,
-                    lambda pct: self.post(self.update_status.set, f"Ενημέρωση  ·  {pct}%"),
-                )
+                new = updates.stage(self.install, __version__, progress)
                 self.post(self.checked, new, False, manual)
             except Exception as exc:
                 diagnostics.report("update", exc)
@@ -642,16 +616,91 @@ class App:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def update_progress(self, percent):
+        if not self.busy:
+            self.notice(f"Ενημέρωση {percent}%")
+            self.bar.configure(value=percent)
+
     def checked(self, new, failed, manual=False):
         self.checking = False
-        self.pending = new
-        if new:
-            self.update_status.set(f"Έτοιμη η έκδοση {new}")
-        else:
-            self.update_status.set("Ο έλεγχος απέτυχε." if failed else "Ενημερωμένη έκδοση")
-            self.timer = self.window.after(300_000 if failed else 3_600_000, self.check)
+        if new and not failed:
+            self.pending = new
+            self.show_update()
+            return
+        self.timer = self.window.after(300_000 if failed else 3_600_000, self.check)
         if manual:
-            self.notice(self.update_status.get())
+            self.notice("Ο έλεγχος απέτυχε." if failed else f"Ενημερωμένη έκδοση {__version__}")
+
+    def show_update(self):
+        """Prompt once after verification, without interrupting an active song."""
+        if not self.pending or self.update_dialog:
+            return
+        self.prompt_due = True
+        if self.busy:
+            return
+        if self.window.grab_current():
+            self.window.after(500, self.show_update)
+            return
+        self.prompt_due = False
+        self.hide_tip()
+        px = self.px
+        dialog = self.update_dialog = tk.Toplevel(self.window)
+        dialog.withdraw()
+        dialog.title("Νέα ενημέρωση")
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        dialog.configure(bg=WHITE, padx=px(16), pady=px(16))
+        dialog.attributes("-topmost", True)
+        tk.Label(
+            dialog, text=f"Νέα έκδοση {self.pending}", bg=WHITE, fg=NAVY, font=(self.font, 13, "bold")
+        ).pack(anchor="w")
+        tk.Label(
+            dialog,
+            text="Κάντε επανεκκίνηση της εφαρμογής\nγια να ολοκληρωθεί η ενημέρωση.",
+            bg=WHITE,
+            fg=NAVY,
+            font=(self.font, 11),
+            justify="left",
+        ).pack(anchor="w", pady=(px(6), px(16)))
+        actions = tk.Frame(dialog, bg=WHITE)
+        actions.pack(fill="x")
+        style = ttk.Style(dialog)
+        style.configure(
+            "Later.TButton",
+            font=(self.font, 11),
+            padding=(px(9), px(10)),
+            foreground=NAVY,
+            background="#e4ebf6",
+            borderwidth=0,
+        )
+        later = ttk.Button(
+            actions, text="Αργότερα", style="Later.TButton", width=-1, command=self.defer_update
+        )
+        later.pack(side="left", fill="y", padx=(0, px(8)))
+        restart = ttk.Button(
+            actions,
+            text="Επανεκκίνηση τώρα",
+            style="Genre.TButton",
+            command=lambda: self.close(restart=True),
+        )
+        restart.pack(side="right", fill="both", expand=True)
+        dialog.protocol("WM_DELETE_WINDOW", self.defer_update)
+        dialog.bind("<Escape>", self.defer_update)
+        dialog.update_idletasks()
+        if self.window.state() == "iconic":
+            self.window.deiconify()
+        x = self.window.winfo_rootx() + (self.window.winfo_width() - dialog.winfo_reqwidth()) // 2
+        y = self.window.winfo_rooty() + (self.window.winfo_height() - dialog.winfo_reqheight()) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(px(32), y)}")
+        dialog.deiconify()
+        dialog.lift()
+        dialog.grab_set()
+        later.focus_set()
+
+    def defer_update(self, event=None):
+        if self.update_dialog:
+            self.update_dialog.destroy()
+            self.update_dialog = None
 
     def close(self, restart=False):
         if self.busy:

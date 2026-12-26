@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,15 @@ def simulate(root):
     print("Signed upgrade, bundled probe, activation and failed startup recovery passed")
 
 
+def capture(window, name):
+    script = Path(__file__).with_name("capture-window.ps1")
+    subprocess.run(
+        ["pwsh", "-NoProfile", "-File", script, "-WindowHandle", str(window.winfo_id()), "-Name", name],
+        check=True,
+        timeout=30,
+    )
+
+
 def main():
     release = updates.verify((BASE / "latest.json").read_bytes())
     assert release["version"] == __version__
@@ -88,7 +98,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         smoke(root)
-        compact_smoke(root / "compact")
+        compact_smoke(root / "compact", capture if os.environ.get("GITHUB_ACTIONS") else None)
         print("Tk, Greek search, yt-dlp and MP3 playback data passed")
         simulate(root)
     if "--live" in sys.argv:

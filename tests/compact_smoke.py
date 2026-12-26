@@ -1,12 +1,13 @@
 """Exercise the actual compact Tk window with a temporary library and clipboard."""
 
 import tkinter as tk
+from tkinter import ttk
 from unittest.mock import patch
 
 from downloader import gui, library
 
 
-def exercise(window, root):
+def exercise(window, root, capture=None):
     root.mkdir(exist_ok=True)
     window.withdraw()
     with (
@@ -19,9 +20,14 @@ def exercise(window, root):
         window.update()
         width, height = window.winfo_width(), window.winfo_height()
         print(f"Empty library: {width} x {height}")
-        assert width <= app.px(345) and height <= app.px(200)
-        assert not app.library_frame.winfo_ismapped()
-        assert not app.feedback.winfo_ismapped()
+        assert width <= app.px(345) and height <= app.px(415)
+        assert app.entry.winfo_width() >= width - app.px(24)
+        assert not any(isinstance(c, ttk.Menubutton) for c in app.entry.master.winfo_children())
+        assert app.library_frame.winfo_ismapped() and app.table.winfo_ismapped()
+        assert app.table.winfo_height() >= app.px(160)
+        assert app.empty.winfo_ismapped()
+        assert app.bar.winfo_ismapped() and app.bar.winfo_height() >= app.px(14)
+        assert app.status.get() == "0%"
         assert not app.search_row.winfo_ismapped()
         assert app.placeholder.winfo_ismapped()
         assert app.placeholder.winfo_width() < app.entry.winfo_width()
@@ -46,8 +52,8 @@ def exercise(window, root):
         app.reload()
         window.update()
         assert app.table.winfo_ismapped() and app.scroll.winfo_ismapped()
-        assert window.winfo_height() <= app.px(415)
-        assert window.winfo_width() == width
+        assert not app.empty.winfo_ismapped()
+        assert (window.winfo_width(), window.winfo_height()) == (width, height)
         print(f"Full library: {width} x {window.winfo_height()}")
         app.show_search()
         app.search.set("τραγουδι 3")
@@ -56,35 +62,81 @@ def exercise(window, root):
         assert not app.scroll.winfo_ismapped()
         app.hide_search()
         assert len(app.table.get_children()) == 10
-        app.populate_options()
-        assert app.options.index("Αλλαγή φακέλου…") is not None
+        app.update_progress(25)
+        assert app.bar["value"] == 25 and app.status.get() == "Ενημέρωση 25%"
+        app.hide_notice()
+        app.checked(None, False)
+        assert app.update_dialog is None
+        app.checked(None, True)
+        assert app.update_dialog is None
 
         # No network or audio required for UI state transitions.
         with patch.object(gui.threading, "Thread"):
             app.buttons[0].invoke()
+        assert str(app.bar["mode"]) == "indeterminate"
         app.progress("Λήψη", 50)
         window.update()
         assert app.bar.winfo_ismapped() and app.busy
+        app.update_progress(75)
+        assert app.status.get() == "50%" and app.bar["value"] == 50
+        assert (window.winfo_width(), window.winfo_height()) == (width, height)
+        if capture:
+            capture(window, "download")
+        app.checked("1.0.3", False)
+        assert app.update_dialog is None and app.prompt_due
+        app.progress("Μετατροπή σε MP3…", None)
+        assert str(app.bar["mode"]) == "indeterminate"
         assert all(b.instate(["disabled"]) for b in app.buttons)
         assert window.winfo_width() == width
         app.finish("Αποθηκεύτηκε", None, root / "Τραγούδι 8.mp3")
         window.update()
         assert app.table.selection() == ("8",)
-        assert not app.bar.winfo_ismapped() and not app.busy
+        assert app.bar.winfo_ismapped() and not app.busy
+        assert app.bar["value"] == 100
         assert app.feedback.winfo_ismapped()
+        prompt = app.update_dialog
+        assert prompt and prompt.winfo_ismapped() and prompt.title() == "Νέα ενημέρωση"
+        assert not app.prompt_due
+        assert any(
+            "1.0.3" in label.cget("text")
+            for label in prompt.winfo_children()
+            if isinstance(label, tk.Label)
+        )
+        actions = {
+            b.cget("text"): b for child in prompt.winfo_children() for b in child.winfo_children()
+        }
+        assert set(actions) == {"Αργότερα", "Επανεκκίνηση τώρα"}
+        if capture:
+            capture(prompt, "restart")
+        actions["Αργότερα"].invoke()
+        assert not app.update_dialog and not app.restart
+        app.finish("Ακυρώθηκε", None)
+        assert not app.update_dialog
         app.hide_notice()
         for path in app.files:
             path.unlink()
         app.reload()
         window.update()
-        assert not app.feedback.winfo_ismapped()
+        assert app.table.winfo_ismapped() and app.bar.winfo_ismapped()
+        assert app.bar["value"] == 0
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
-        print("Compact layout, paste, search and download feedback passed")
+        app.check(manual=True)
+        window.update()
+        actions = {
+            b.cget("text"): b
+            for child in app.update_dialog.winfo_children()
+            for b in child.winfo_children()
+        }
+        with patch.object(window, "destroy") as destroy:
+            actions["Επανεκκίνηση τώρα"].invoke()
+            destroy.assert_called_once()
+            assert app.restart
+        print("Persistent list, progress, Greek restart prompt, deferral and restart passed")
 
 
-def compact_smoke(root):
+def compact_smoke(root, capture=None):
     window = tk.Tk()
     try:
-        exercise(window, root)
+        exercise(window, root, capture)
     finally:
         window.destroy()
