@@ -26,6 +26,10 @@ class VerificationFailed(OSError):
     pass
 
 
+class SongsRemaining(OSError):
+    pass
+
+
 @dataclass(frozen=True)
 class Drive:
     root: Path
@@ -169,7 +173,7 @@ def _equal(left, right):
 
 
 def _copy(song, folder, drive, progress):
-    """Reuse an identical track, or publish a verified temporary file without replacing anything."""
+    """Keep the USB's file on a name match. Local recovery preserves different recordings."""
     source = song.source
     for i in range(1, 10000):
         target = folder / (source.name if i == 1 else f"{source.stem} ({i}){source.suffix}")
@@ -177,6 +181,15 @@ def _copy(song, folder, drive, progress):
             stamp = _stamp(target)
         except FileNotFoundError:
             break
+        if drive is not None:
+            if not stamp[2] and song.size:
+                raise VerificationFailed()
+            # A matching name is enough, but never discard the local track for an
+            # unreadable USB entry. Recheck this exact file before removing the source.
+            with target.open("rb") as existing:
+                if stamp[2] and not existing.read(1):
+                    raise VerificationFailed()
+            return target, stamp
         if stamp[2] == song.size and _equal(source, target):
             return target, stamp
     else:
@@ -194,9 +207,10 @@ def _copy(song, folder, drive, progress):
         os.fsync(out.fileno())
         out.close()
         before = _stamp(temporary)
-        if not _equal(source, temporary):
+        if before[2] != song.size or not _equal(source, temporary):
             raise VerificationFailed()
-        drive.check()
+        if drive is not None:
+            drive.check()
         _directory(folder)
         if before != _stamp(temporary) or _stamp(source) != song.stamp:
             raise VerificationFailed()
@@ -204,7 +218,45 @@ def _copy(song, folder, drive, progress):
             temporary.rename(target)  # Refuses to replace an existing file on Windows.
         else:
             os.link(temporary, target)
-        return target, _stamp(target)
+        published = _stamp(target)
+        if published[2] != song.size:
+            raise VerificationFailed()
+        return target, published
+
+
+def _move_one(song, folder, drive, progress):
+    source = song.source
+    _directory(source.parent)
+    if _stamp(source) != song.stamp:
+        raise VerificationFailed()
+    target, verified = _copy(song, folder, drive, progress)
+    if drive is not None:
+        drive.check()
+    _directory(folder)
+    _directory(source.parent)
+    if _stamp(source) != song.stamp or _stamp(target) != verified:
+        raise VerificationFailed()
+    source.unlink()
+
+
+def restore_library(music: Path, desktop: Path):
+    """Recover the previous install's categorized downloads without overwriting local files."""
+    if not music.is_dir():
+        return
+    old, new = music.resolve(), desktop.resolve()
+    if old == new:
+        return
+    if new.is_relative_to(old) or old.is_relative_to(new):
+        raise UnsafePath()
+    _directory(music)
+    for song in songs(music):
+        folder = desktop / library.CATEGORIES[song.genre]
+        folder.mkdir(parents=True, exist_ok=True)
+        _directory(desktop)
+        _directory(folder)
+        if folder.samefile(song.source.parent):
+            raise UnsafePath()
+        _move_one(song, folder, None, lambda _: None)
 
 
 def move(drive: Drive, batch: list[Song], progress) -> int:
@@ -218,21 +270,15 @@ def move(drive: Drive, batch: list[Song], progress) -> int:
         remote = drive.root.resolve(strict=True)
         if local.is_relative_to(remote) or remote.is_relative_to(local):
             raise UnsafePath()
-        _directory(source.parent)
-        if _stamp(source) != song.stamp:
-            raise VerificationFailed()
         folder = _destination(drive.root, song.genre)
 
         def copying(count):
             progress(index, min(99, int(100 * (done + count) / max(total, 1))))
 
-        target, verified = _copy(song, folder, drive, copying)
-        drive.check()
-        _directory(folder)
-        _directory(source.parent)
-        if _stamp(source) != song.stamp or _stamp(target) != verified or verified[2] != song.size:
-            raise VerificationFailed()
-        source.unlink()
+        _move_one(song, folder, drive, copying)
         done += song.size
         progress(index + 1, int(100 * done / total) if total else 100)
+    if batch and songs(batch[0].source.parent.parent):
+        # A file added after confirmation was outside the approved transfer.
+        raise SongsRemaining()
     return len(batch)

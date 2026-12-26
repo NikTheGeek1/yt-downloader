@@ -35,8 +35,21 @@ for ($i=0; $i -lt 120; $i++) {
 }
 if (!(Test-Path "$install\updates\$version\latest.json")) { throw 'The original launcher did not stage the public release' }
 Close-Downloader $first
+$filename = "test-$([guid]::NewGuid()).mp3"
+$music = Join-Path ([Environment]::GetFolderPath("MyMusic", "Create")) 'τραγούδια\Νησιώτικα'
+$desktop = Join-Path ([Environment]::GetFolderPath("Desktop")) 'youtube-downloader\τραγούδια\Νησιώτικα'
+$old = Join-Path $music $filename
+$new = Join-Path $desktop $filename
+New-Item -ItemType Directory -Force -Path $music | Out-Null
+Set-Content -LiteralPath $old -Value "test track" -Encoding ascii
+$expected = (Get-FileHash $old).Hash
 $second = Open-Downloader
 $child = Get-CimInstance Win32_Process -Filter "ProcessId=$($second.Id)"
 if (!$child.CommandLine.Contains("updates\$version\app\run.py")) { throw 'New release was not activated' }
+for ($i=0; $i -lt 15 -and (Test-Path $old); $i++) { Start-Sleep 1 }
+if ((Test-Path $old) -or !(Test-Path $new) -or (Get-FileHash $new).Hash -ne $expected) {
+    throw 'The downloaded song was not recovered in the original Desktop library'
+}
+Write-Host "Previous Music download recovered in original Desktop category"
 Close-Downloader $second
 Write-Host "Original v1.0.0 installation automatically upgraded to $Tag using the same desktop shortcut"

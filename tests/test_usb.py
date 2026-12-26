@@ -76,12 +76,73 @@ def test_same_title_different_audio_and_retry(folders):
     src = put(local / "Λαικα/song.mp3", b"other")
     assert move(local, drive) == 1
     assert original.read_bytes() == b"first"
-    assert (original.parent / "song (2).mp3").read_bytes() == b"other"
-    for content in (b"other", b"first"):
+    assert not src.exists()
+    for content in (b"other", b"first", b"longer recording"):
         put(src, content)
         assert move(local, drive) == 1
         assert not src.exists()
-    assert len(list(original.parent.iterdir())) == 2
+    assert list(original.parent.iterdir()) == [original]
+    assert original.read_bytes() == b"first"
+
+
+def test_empty_usb_entry_is_not_a_usable_duplicate(folders):
+    local, drive = folders
+    put(drive.root / "1-Νησιώτικα/song.mp3", b"")
+    src = put(local / "Νησιώτικα/song.mp3")
+    with pytest.raises(usb.VerificationFailed):
+        move(local, drive)
+    assert src.read_bytes() == b"audio"
+
+
+def test_changed_usb_duplicate_preserves_local(folders):
+    local, drive = folders
+    existing = put(drive.root / "1-Νησιώτικα/song.mp3")
+    src = put(local / "Νησιώτικα/song.mp3")
+    with patch.object(usb.Drive, "check") as check:
+        check.side_effect = lambda: existing.unlink() if check.call_count == 2 else None
+        with pytest.raises(FileNotFoundError):
+            move(local, drive)
+    assert src.exists()
+
+
+def test_new_tracks_are_not_removed_or_silently_ignored(folders):
+    local, drive = folders
+    first = put(local / "Λαικα/a.mp3")
+    batch = usb.songs(local)
+    second = put(local / "Λαικα/b.mp3")
+    with pytest.raises(usb.SongsRemaining):
+        usb.move(drive, batch, lambda *args: None)
+    assert second.exists() and not first.exists()
+
+
+def test_restore_previous_downloads_without_overwrite(tmp_path):
+    old = tmp_path / "Music/τραγούδια"
+    desktop = tmp_path / "Desktop/youtube-downloader/τραγούδια"
+    untouched = [put(old / "random.mp3"), put(old / "other/track.mp3"), put(old / "Λαικα/log.txt")]
+    original = put(desktop / "Δημοτικά/song.mp3", b"original")
+    for genre in usb.library.CATEGORIES.values():
+        put(old / genre / "song.mp3")
+    usb.restore_library(old, desktop)
+    assert not usb.songs(old)
+    assert all(f.exists() for f in untouched)
+    assert original.read_bytes() == b"original"
+    assert (desktop / "Δημοτικά/song (2).mp3").read_bytes() == b"audio"
+    assert (desktop / "Νησιώτικα/song.mp3").read_bytes() == b"audio"
+    assert len(usb.songs(desktop)) == 5
+    put(old / "Νησιώτικα/song.mp3")
+    usb.restore_library(old, desktop)
+    assert not usb.songs(old) and len(usb.songs(desktop)) == 5
+    usb.restore_library(desktop, desktop)
+    assert len(usb.songs(desktop)) == 5
+
+
+def test_restore_failed_copy_preserves_source(tmp_path):
+    old = tmp_path / "Music/τραγούδια"
+    src = put(old / "Νησιώτικα/song.mp3")
+    with patch.object(usb, "_equal", return_value=False), pytest.raises(usb.VerificationFailed):
+        usb.restore_library(old, tmp_path / "new")
+    assert src.exists()
+    assert not list((tmp_path / "new").rglob("*.mp3"))
 
 
 def test_out_of_space_keeps_source_and_cleans_temporary(folders):

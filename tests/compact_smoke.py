@@ -49,6 +49,8 @@ def usb_smoke(app, root, capture):
     with (
         patch.object(usb, "drives", return_value=[]) as drives,
         patch.object(usb, "volume_info", return_value=drive),
+        patch.object(gui.eject, "safely_remove") as remove,
+        patch.object(gui.messagebox, "askretrycancel", return_value=False) as retry,
         patch.object(gui.messagebox, "showinfo") as info,
         patch.object(gui.messagebox, "showwarning") as warn,
     ):
@@ -62,6 +64,7 @@ def usb_smoke(app, root, capture):
             capture(app.usb_dialog, "usb-confirm")
         actions["Ακύρωση"].invoke()
         assert not app.busy and not app.usb_dialog and len(usb.songs(root)) == 4
+        remove.assert_not_called()
         drives.return_value = [other, drive]
         app.show_search()
         app.search.set("Λαικα")
@@ -77,14 +80,51 @@ def usb_smoke(app, root, capture):
         assert app.prompt_due and not app.update_dialog
         wait_for(lambda: not app.busy)
         warn.assert_not_called()
+        remove.assert_called_once_with(drive)
+        retry.assert_not_called()
         assert "4 τραγούδια" in info.call_args.args[1]
+        assert "Μπορείτε να βγάλετε το USB" in info.call_args.args[1]
         assert not app.files and not usb.songs(root) and not app.search.get()
         assert app.usb_button.instate(["disabled"])
         assert app.update_dialog
         app.defer_update()
         assert (store / "3-Λαικα/Λαικα.mp3").read_bytes() == b"old"
-        assert (store / "3-Λαικα/Λαικα (2).mp3").read_bytes() == b"song"
-        assert len(list(store.rglob("*.mp3"))) == 5 and not other.root.exists()
+        assert not (store / "3-Λαικα/Λαικα (2).mp3").exists()
+        assert len(list(store.rglob("*.mp3"))) == 4 and not other.root.exists()
+
+        # If Windows refuses removal, distinguish a completed transfer from a safe unplug.
+        drives.return_value = [drive]
+        info.reset_mock()
+        remove.side_effect = gui.eject.EjectFailed()
+        track = root / "Νησιώτικα/δοκιμή.mp3"
+        track.write_bytes(b"test")
+        app.reload()
+        confirm()["Μεταφορά"].invoke()
+        wait_for(lambda: not app.busy)
+        retry.assert_called_once()
+        assert "Μην βγάλετε" in retry.call_args.args[1]
+        assert not track.exists()
+        info.assert_not_called()
+        retry.return_value = True
+        remove.side_effect = [gui.eject.EjectFailed(), None]
+        track.write_bytes(b"test")
+        app.reload()
+        confirm()["Μεταφορά"].invoke()
+        wait_for(lambda: not app.busy)
+        assert remove.call_count == 4 and retry.call_count == 2
+        assert "Μπορείτε να βγάλετε" in info.call_args.args[1]
+
+        remove.reset_mock()
+        track.write_bytes(b"test")
+        app.reload()
+        with patch.object(usb, "move", side_effect=usb.DriveChanged()):
+            confirm()["Μεταφορά"].invoke()
+            wait_for(lambda: not app.busy)
+        warn.assert_called_once()
+        remove.assert_not_called()
+        assert track.exists()
+        track.unlink()
+        app.reload()
         print(
             "USB confirmation, cancellation, multiple drives, verified moves and deferred restart passed"
         )
@@ -167,7 +207,7 @@ def exercise(window, root, capture=None):
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
         if capture:
             capture(window, "download")
-        app.checked("1.0.4", False)
+        app.checked("1.0.5", False)
         assert app.update_dialog is None and app.prompt_due
         app.progress("Μετατροπή σε MP3…", None)
         assert str(app.bar["mode"]) == "indeterminate"
@@ -183,7 +223,7 @@ def exercise(window, root, capture=None):
         assert prompt and prompt.winfo_ismapped() and prompt.title() == "Νέα ενημέρωση"
         assert not app.prompt_due
         assert any(
-            "1.0.4" in label.cget("text")
+            "1.0.5" in label.cget("text")
             for label in prompt.winfo_children()
             if isinstance(label, tk.Label)
         )

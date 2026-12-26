@@ -19,11 +19,13 @@ try {
     $volume = $partition | Format-Volume -FileSystem FAT32 -NewFileSystemLabel UDISK -Confirm:$false
     if (!$volume.DriveLetter -or $volume.FileSystem -ne 'FAT32') { throw 'Missing test volume' }
     $env:TEST_USB = "$($volume.DriveLetter):\"
+    $env:TEST_IMAGE = $image
+    $env:TEST_DISK = $disk.Number
     $extra = @()
     if ($env:LIVE -eq 'true') { $extra += '--live' }
     & "$env:INSTALL\base\python\python.exe" -I -B -X utf8 tests/windows_smoke.py @extra
     if ($LASTEXITCODE) { throw 'Windows tests failed' }
 } finally {
-    Dismount-DiskImage -ImagePath $image
+    if ((Get-DiskImage -ImagePath $image).Attached) { Dismount-DiskImage -ImagePath $image }
     Remove-Item -LiteralPath $image, $script
 }

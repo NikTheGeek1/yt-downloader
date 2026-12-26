@@ -18,7 +18,7 @@ from audio_smoke import smoke  # noqa: E402
 from compact_smoke import compact_smoke  # noqa: E402
 from nacl.signing import SigningKey  # noqa: E402
 
-from downloader import __version__, updates, usb  # noqa: E402
+from downloader import __version__, eject, gui, updates, usb  # noqa: E402
 
 
 def signed(data, key):
@@ -101,11 +101,45 @@ def fat32(root, volume):
     assert not usb.songs(root)
     for folder in ("1-Νησιώτικα", "2-Ζεμπεκικα", "3-Λαικα", "4-Δημοτικά"):
         assert (volume / folder / track.name).read_bytes() == audio
-    track.write_bytes(audio)
+    track.write_bytes(b"same filename but different content")
     assert usb.move(drive, usb.songs(root), lambda *_: None) == 1
     assert not track.exists()
     assert len(list((volume / "3-Λαικα").iterdir())) == 1
-    print("FAT32 move, four numbered folders, volume identification and exact duplicate passed")
+    assert (volume / "3-Λαικα" / track.name).read_bytes() == audio
+    print("FAT32 move, all four local folders cleared and USB version retained on name match")
+
+    # Identify the actual disk using the installed Win32 code. Substitute the
+    # VHD dismount only for the PnP operations which require a physical USB.
+    assert eject.device_number(r"\\.\%s" % volume.drive)[1] == int(os.environ["TEST_DISK"])
+    node = eject.disk_node(volume)
+    assert node != eject.disk_node(Path(root.anchor))
+    try:
+        eject.storage_parent(node)
+    except eject.EjectFailed:
+        pass
+    else:
+        raise AssertionError("A virtual drive must not be identified as USB hardware")
+
+    def dismount(instance):
+        assert instance == node
+        subprocess.run(
+            [
+                "pwsh",
+                "-NoProfile",
+                "-Command",
+                "$ErrorActionPreference='Stop'; Dismount-DiskImage -ImagePath $env:TEST_IMAGE",
+            ],
+            check=True,
+            timeout=30,
+        )
+
+    with (
+        patch.object(eject, "storage_parent", side_effect=lambda n: n),
+        patch.object(eject, "request_removal", side_effect=dismount),
+    ):
+        eject.safely_remove(drive)
+    assert not volume.exists()
+    print("Windows device lookup, non-USB rejection and virtual disk removal confirmation passed")
 
 
 def main():
@@ -125,6 +159,7 @@ def main():
     )
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
+        assert gui.default_folder() == gui.known_folder(16, "Desktop") / "youtube-downloader/τραγούδια"
         smoke(root)
         if os.environ.get("TEST_USB"):
             fat32(root, Path(os.environ["TEST_USB"]))

@@ -13,7 +13,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, diagnostics, library, updates, usb
+from . import __version__, diagnostics, eject, library, updates, usb
 
 NAVY = "#182941"
 BLUE = "#155ccc"
@@ -23,14 +23,26 @@ WHITE = "#ffffff"
 LOG = logging.getLogger(__name__)
 
 
-def default_folder():
+def known_folder(identifier, fallback):
     if os.name == "nt":
         import ctypes
 
-        music = ctypes.create_unicode_buffer(32768)
-        if ctypes.windll.shell32.SHGetFolderPathW(None, 13, None, 0, music) == 0:
-            return Path(music.value) / "τραγούδια"
-    return Path.home() / "Music/τραγούδια"
+        path = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, identifier, None, 0, path) == 0:
+            return Path(path.value)
+    return Path.home() / fallback
+
+
+def default_folder():
+    # The original script ran from the youtube-downloader folder on the Desktop.
+    relative = Path("youtube-downloader/τραγούδια")
+    desktop = known_folder(16, "Desktop") / relative
+    original = Path.home() / "Desktop" / relative
+    return original if original.is_dir() and not desktop.is_dir() else desktop
+
+
+def music_folder():
+    return known_folder(13, "Music") / "τραγούδια"
 
 
 def preferences():
@@ -52,6 +64,7 @@ class App:
         self.events = queue.SimpleQueue()
         self.busy = False
         self.moving = False
+        self.recovering = False
         self.usb_dialog = None
         self.checking = False
         self.restart = False
@@ -87,7 +100,49 @@ class App:
         self.window.after_idle(lambda: self.paste(automatic=True))
         self.window.after(80, self.drain)
         if install:
+            self.restore_previous_downloads()
             self.window.after(800, self.check)
+
+    def restore_previous_downloads(self):
+        marker = self.settings.with_name("music-recovered")
+        if self.folder != default_folder() or marker.exists():
+            return
+        try:
+            base = updates.verify((self.install / "base/latest.json").read_bytes())
+            if updates.version(base["version"]) >= (1, 0, 4):
+                return
+        except Exception as exc:
+            diagnostics.report("library", exc)
+            return
+        self.recovering = True
+        self.set_busy(True)
+        self.progress("Ανάκτηση τραγουδιών…", None)
+
+        def work():
+            try:
+                usb.restore_library(music_folder(), self.folder)
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+                self.post(self.restored)
+            except Exception as exc:
+                self.post(self.restored, exc)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def restored(self, error=None):
+        self.recovering = False
+        self.set_busy(False)
+        self.reload()
+        if error:
+            diagnostics.report("library", error)
+            messagebox.showwarning(
+                "Ανάκτηση τραγουδιών",
+                "Η μεταφορά από τη Μουσική δεν ολοκληρώθηκε.\n"
+                "Τα υπόλοιπα τραγούδια έμειναν εκεί. Ανοίξτε ξανά την εφαρμογή για νέα προσπάθεια.",
+                parent=self.window,
+            )
+        if self.prompt_due:
+            self.show_update()
 
     def px(self, n):
         return round(n * self.scale)
@@ -251,6 +306,7 @@ class App:
         self.empty = tk.Label(self.library_frame, font=normal, fg=MUTED, bg=WHITE)
         self.menu = tk.Menu(self.window, tearoff=False, font=normal)
         self.menu.add_command(label="Αναπαραγωγή", command=self.play)
+        self.menu.add_command(label="Άνοιγμα φακέλου", command=self.open_track_folder)
         self.menu.add_command(label="Διαγραφή…", command=self.delete)
         self.table.bind("<Button-3>", self.popup)
         self.table.bind("<Double-1>", lambda e: self.play() if self.table.identify_row(e.y) else None)
@@ -441,7 +497,7 @@ class App:
             self.error(exc)
 
     def popup(self, event):
-        if self.moving:
+        if self.moving or self.recovering:
             return
         self.hide_tip()
         item = self.table.identify_row(event.y)
@@ -449,8 +505,20 @@ class App:
             self.table.selection_set(item)
             self.menu.tk_popup(event.x_root, event.y_root)
 
+    def open_track_folder(self):
+        selection = self.table.selection()
+        if not selection or self.busy:
+            return
+        path = self.files[int(selection[0])]
+        try:
+            library.check_track(self.folder, path)
+            open_path(path.parent)
+        except (ValueError, OSError) as exc:
+            self.error(exc)
+            self.reload()
+
     def act(self, delete):
-        if self.moving:
+        if self.moving or self.recovering:
             return
         selection = self.table.selection()
         if not selection:
@@ -579,7 +647,7 @@ class App:
             choice.pack(fill="x", pady=(px(8), 0))
         tk.Label(
             dialog,
-            text="Μετά τη μεταφορά, τα τραγούδια\nθα αφαιρεθούν από τον υπολογιστή.",
+            text="Τα τραγούδια θα αφαιρεθούν από\nτον υπολογιστή. Αν υπάρχει ίδιο όνομα,\nθα μείνει το αρχείο του USB.",
             bg=WHITE,
             fg=NAVY,
             font=(self.font, 11),
@@ -624,13 +692,42 @@ class App:
                     last = pct
 
             try:
-                self.post(self.finish_usb, usb.move(drive, batch, progress))
+                count = usb.move(drive, batch, progress)
             except Exception as exc:
                 self.post(self.finish_usb, completed, exc)
+                return
+            self.post(self.eject_usb, drive, count)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def finish_usb(self, count=0, error=None):
+    def eject_usb(self, drive, count):
+        self.progress("Εξαγωγή USB…", None)
+
+        def work():
+            try:
+                eject.safely_remove(drive)
+            except Exception as exc:
+                self.post(self.eject_failed, drive, count, exc)
+                return
+            self.post(self.finish_usb, count, None, True)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def eject_failed(self, drive, count, error):
+        diagnostics.report("library", error, level="warning")
+        self.bar.stop()
+        self.status.set("Αποτυχία εξαγωγής")
+        if messagebox.askretrycancel(
+            "Το USB δεν εξήχθη",
+            "Η μεταφορά ολοκληρώθηκε. Μην βγάλετε ακόμα το USB.\n\n"
+            "Κλείστε τα ανοιχτά αρχεία και δοκιμάστε ξανά ή κάντε ασφαλή κατάργηση από τα Windows.",
+            parent=self.window,
+        ):
+            self.eject_usb(drive, count)
+        else:
+            self.finish_usb(count)
+
+    def finish_usb(self, count=0, error=None, ejected=False):
         if self.usb_dialog:
             self.usb_dialog.destroy()
             self.usb_dialog = None
@@ -640,6 +737,8 @@ class App:
             reason = "Ελέγξτε το USB και δοκιμάστε ξανά."
             if isinstance(error, usb.DriveChanged):
                 reason = "Συνδέστε ξανά το ίδιο USB."
+            elif isinstance(error, usb.SongsRemaining):
+                reason = "Υπάρχουν νέα τραγούδια. Πατήστε ξανά «Μεταφορά στο USB»."
             elif getattr(error, "errno", None) == errno.ENOSPC or getattr(error, "winerror", None) in (
                 39,
                 112,
@@ -661,11 +760,11 @@ class App:
         if count:
             self.hide_search()
         self.reload()
-        if count and not error:
+        if ejected:
             self.notice("Ολοκληρώθηκε", complete=True)
             messagebox.showinfo(
                 "Μεταφορά στο USB",
-                f"{moved}\n\nΠριν βγάλετε το USB, κάντε ασφαλή κατάργηση από τα Windows.",
+                f"{moved}\n\nΜπορείτε να βγάλετε το USB.",
                 parent=self.window,
             )
         if self.prompt_due:
@@ -871,11 +970,14 @@ class App:
 
     def close(self, restart=False):
         if self.busy:
+            message = "Περιμένετε να ολοκληρωθεί η λήψη."
+            if self.recovering:
+                message = "Περιμένετε να ολοκληρωθεί η ανάκτηση."
+            elif self.moving:
+                message = "Η μεταφορά στο USB είναι σε εξέλιξη."
             messagebox.showinfo(
                 "Περιμένετε",
-                "Η μεταφορά στο USB είναι σε εξέλιξη."
-                if self.moving
-                else "Περιμένετε να ολοκληρωθεί η λήψη.",
+                message,
                 parent=self.window,
             )
             return
