@@ -54,8 +54,17 @@ jobs:
           }
           if (!$app -or !(Test-Path "$env:INSTALL\started")) { throw 'GUI did not start' }
           Add-Type -AssemblyName System.Drawing
-          Add-Type -AssemblyName System.Windows.Forms
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public class WindowBounds {
+              [DllImport("dwmapi.dll")]
+              public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, [Out] int[] rect, int size);
+          }
+          '@
+          $rect = [int[]]::new(4)
+          if ([WindowBounds]::DwmGetWindowAttribute($app.MainWindowHandle, 9, $rect, 16)) { throw 'No window bounds' }
+          $bounds = [System.Drawing.Rectangle]::FromLTRB($rect[0], $rect[1], $rect[2], $rect[3])
           $bmp = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
           $graphics = [System.Drawing.Graphics]::FromImage($bmp)
           $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
@@ -73,6 +82,11 @@ jobs:
           name: windows-preview
           path: ${{ runner.temp }}/desktop.png
           retention-days: 3
+      - name: Check auto-upgrade from the first installer
+        if: inputs.live && inputs.tag != 'v1.0.0'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: ./tests/upgrade.ps1 -Tag $env:TAG
       - name: Report startup errors
         if: failure()
         run: |

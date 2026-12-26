@@ -6,7 +6,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import tkinter as tk
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -15,9 +14,10 @@ ROOT = Path(sys.executable).parents[2]
 BASE = ROOT / "base"
 sys.path[:0] = [str(BASE / "app"), str(Path(__file__).parent)]
 from audio_smoke import smoke  # noqa: E402
+from compact_smoke import compact_smoke  # noqa: E402
 from nacl.signing import SigningKey  # noqa: E402
 
-from downloader import __version__, gui, updates  # noqa: E402
+from downloader import __version__, updates  # noqa: E402
 
 
 def signed(data, key):
@@ -88,15 +88,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         smoke(root)
-        window = tk.Tk()
-        app = gui.App(window)
-        app.folder = root
-        app.reload()
-        window.update()
-        assert len(app.table.get_children()) == 1
-        app.search.set("δοκιμη")
-        assert len(app.table.get_children()) == 1
-        window.destroy()
+        compact_smoke(root / "compact")
         print("Tk, Greek search, yt-dlp and MP3 playback data passed")
         simulate(root)
     if "--live" in sys.argv:
