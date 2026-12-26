@@ -11,13 +11,16 @@ on:
         type: boolean
         default: false
 permissions:
-  contents: read
+  # The release is still a draft. Only the download step receives this token.
+  contents: write
 jobs:
   installed:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Fetch and verify the installer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,11 +53,26 @@ jobs:
             if ($app -and (Test-Path "$env:INSTALL\started")) { break }
           }
           if (!$app -or !(Test-Path "$env:INSTALL\started")) { throw 'GUI did not start' }
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("$env:RUNNER_TEMP\desktop.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose()
+          $bmp.Dispose()
           if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Close failed' }
           if ($app.ExitCode) { throw 'Abnormal exit' }
           Start-Sleep 2
           $p = Start-Process "$env:INSTALL\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -or (Test-Path $link) -or (Test-Path "$env:INSTALL\base")) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-preview
+          path: ${{ runner.temp }}/desktop.png
+          retention-days: 3
       - name: Report startup errors
         if: failure()
         run: |
