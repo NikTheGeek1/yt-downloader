@@ -65,6 +65,7 @@ jobs:
             ${{ runner.temp }}/download.png
             ${{ runner.temp }}/restart.png
             ${{ runner.temp }}/usb.png
+            ${{ runner.temp }}/usb-disconnected.png
             ${{ runner.temp }}/usb-picker.png
           retention-days: 3
       - name: Check auto-upgrade from the first installer

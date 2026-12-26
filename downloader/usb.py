@@ -86,9 +86,12 @@ def drives() -> list[Drive]:
     # Do not let an empty card reader raise a Windows "insert a disk" dialog.
     kernel.SetThreadErrorMode(1, ctypes.byref(previous))
     try:
+        system = os.environ.get("SystemDrive", "").casefold()
         for name in os.listdrives():
-            kind = kernel.GetDriveTypeW(name)
             root = Path(name)
+            if root.drive.casefold() == system:
+                continue
+            kind = kernel.GetDriveTypeW(name)
             if kind != 2 and not (kind == 3 and fixed_usb(root)):
                 continue
             try:

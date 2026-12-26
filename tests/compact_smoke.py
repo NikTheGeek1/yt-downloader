@@ -19,12 +19,6 @@ def usb_smoke(app, root, capture):
         (root / genre / f"{genre}.mp3").write_bytes(b"song")
     (store / "3-Λαικα").mkdir()
     (store / "3-Λαικα/Λαικα.mp3").write_bytes(b"old")
-    app.reload()
-    window.update()
-    assert app.usb_button.winfo_ismapped() and app.usb_button.instate(["!disabled"])
-    assert app.usb_button.winfo_height() >= app.px(35)
-    if capture:
-        capture(window, "usb")
 
     def wait_for(condition):
         deadline = time.monotonic() + 8
@@ -35,6 +29,7 @@ def usb_smoke(app, root, capture):
         window.update()
 
     def start():
+        wait_for(lambda: app.usb_button.instate(["!disabled"]))
         app.usb_button.invoke()
         assert app.busy and app.moving
         assert app.usb_button.instate(["disabled"])
@@ -59,12 +54,37 @@ def usb_smoke(app, root, capture):
         patch.object(gui.messagebox, "showinfo") as info,
         patch.object(gui.messagebox, "showwarning") as warn,
     ):
+        app.reload()
+        wait_for(lambda: app.usb_button.cget("text") == "Συνδέστε το USB")
+        assert app.usb_button.winfo_ismapped() and app.usb_button.instate(["disabled"])
+        assert app.usb_button.winfo_height() >= app.px(35)
+        app.usb_button.invoke()
+        assert not app.busy and len(usb.songs(root)) == 4
+        if capture:
+            capture(window, "usb-disconnected")
+        info.assert_not_called()
+        size = (window.winfo_width(), window.winfo_height())
+        # Hot-plug changes the button without any user action or manual reload.
+        drives.return_value = [drive]
+        wait_for(lambda: app.usb_button.instate(["!disabled"]))
+        assert app.usb_button.cget("text") == "Μεταφορά στο USB (4)"
+        if capture:
+            capture(window, "usb")
+        drives.return_value = []
+        wait_for(lambda: app.usb_button.instate(["disabled"]))
+        assert app.usb_button.cget("text") == "Συνδέστε το USB"
+        assert (window.winfo_width(), window.winfo_height()) == size
+
+        # A newly substituted volume must not receive the previous drive's transfer.
+        drives.return_value = [drive]
+        wait_for(lambda: app.usb_button.instate(["!disabled"]))
+        drives.return_value = [other]
         start()
         wait_for(lambda: not app.busy)
-        assert "Συνδέστε" in app.status.get() and len(usb.songs(root)) == 4
-        info.assert_not_called()
+        assert not other.root.exists() and len(usb.songs(root)) == 4
+        remove.assert_not_called()
+
         drives.return_value = [other, drive]
-        size = (window.winfo_width(), window.winfo_height())
         choice, cancel = picker()
         assert (window.winfo_width(), window.winfo_height()) == size
         if capture:
@@ -98,6 +118,8 @@ def usb_smoke(app, root, capture):
         app.show_search()
         app.search.set("Λαικα")
         assert len(app.table.get_children()) == 1
+        wait_for(lambda: app.usb_button.instate(["!disabled"]))
+        assert app.usb_button.cget("text") == "Μεταφορά στο USB (4)"
         start()
         app.usb_button.invoke()  # A second click while busy cannot queue another move.
         app.check(manual=True)
@@ -111,6 +133,7 @@ def usb_smoke(app, root, capture):
         assert "Μπορείτε να βγάλετε το USB" in info.call_args.args[1]
         assert not app.files and not usb.songs(root) and not app.search.get()
         assert app.usb_button.instate(["disabled"])
+        assert app.usb_button.cget("text") == "Μεταφορά στο USB (0)"
         assert app.update_dialog
         app.defer_update()
         assert len(list(store.rglob("*.mp3"))) == 8
@@ -120,7 +143,8 @@ def usb_smoke(app, root, capture):
         remove.side_effect = gui.eject.EjectFailed()
         track = root / "Νησιώτικα/δοκιμή.mp3"
         track.write_bytes(b"test")
-        app.reload()
+        wait_for(lambda: app.usb_button.instate(["!disabled"]))
+        assert app.usb_button.cget("text") == "Μεταφορά στο USB (1)"
         start()
         wait_for(lambda: not app.busy)
         retry.assert_called_once()
@@ -146,7 +170,15 @@ def usb_smoke(app, root, capture):
         remove.assert_not_called()
         assert track.exists()
         track.unlink()
+        wait_for(lambda: app.usb_button.instate(["disabled"]) and not app.files)
+        # MP3s outside the four supported categories never enable the button.
+        (root / "άλλο.mp3").write_bytes(b"test")
         app.reload()
+        wait_for(lambda: not app.usb_scanning)
+        assert app.files and app.usb_button.instate(["disabled"])
+        (root / "άλλο.mp3").unlink()
+        app.reload()
+        print("USB hot-plug, automatic song count, empty library and drive swap checks passed")
         print("One-click USB, inline drive selection, safe ejection and deferred restart passed")
 
 

@@ -66,6 +66,10 @@ class App:
         self.moving = False
         self.recovering = False
         self.usb_picker = None
+        self.usb_targets = []
+        self.usb_timer = None
+        self.usb_scanning = False
+        self.library_revision = 0
         self.checking = False
         self.restart = False
         self.pending = None
@@ -318,7 +322,11 @@ class App:
         self.table.bind("<MouseWheel>", self.hide_tip)
         self.tip = self.tip_timer = self.hovered = None
         self.usb_button = ttk.Button(
-            self.window, text="Μεταφορά στο USB", style="USB.Genre.TButton", command=self.start_usb
+            self.window,
+            text="Μεταφορά στο USB (0)",
+            style="USB.Genre.TButton",
+            command=self.start_usb,
+            state="disabled",
         )
         self.usb_button.grid(row=5, column=0, sticky="ew", padx=px(10), pady=(0, px(10)))
         self.window.update_idletasks()
@@ -435,9 +443,60 @@ class App:
             diagnostics.set_enabled(consent)
 
     def reload(self):
+        self.library_revision += 1
         self.files = library.tracks(self.folder)
-        self.usb_button.configure(state="normal" if self.files and not self.busy else "disabled")
+        self.usb_paths = {
+            path
+            for path in self.files
+            if path.parent.parent == self.folder
+            and library.normalized(path.parent.name) in usb.LOCAL_NAMES
+        }
         self.render()
+        self.usb_targets = []
+        self.usb_button.configure(state="disabled", text=f"Μεταφορά στο USB ({len(self.usb_paths)})")
+        self.scan_usb()
+
+    def scan_usb(self):
+        """Check removable media off the Tk thread, with at most one scan in flight."""
+        if self.usb_timer:
+            self.window.after_cancel(self.usb_timer)
+            self.usb_timer = None
+        if self.busy or self.usb_scanning:
+            return
+        self.usb_scanning = True
+        revision, folder = self.library_revision, self.folder
+
+        def scan():
+            try:
+                paths = {song.source for song in usb.songs(folder)} if folder.is_dir() else set()
+                drives = usb.drives() if paths else []
+                self.post(self.usb_scanned, revision, paths, drives)
+            except Exception as exc:
+                diagnostics.report("library", exc, level="warning")
+                self.post(self.usb_scanned, revision, None, [])
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def usb_scanned(self, revision, paths, drives):
+        self.usb_scanning = False
+        if self.busy:
+            return  # Completing a transfer or download triggers a fresh scan.
+        if revision != self.library_revision:
+            self.scan_usb()
+            return
+        if paths is not None and self.usb_paths != paths:
+            self.usb_paths = paths
+            self.files = library.tracks(self.folder)
+            self.render()
+        self.usb_targets = drives
+        if paths is None:
+            label = "Ελέγξτε τους φακέλους"
+        elif paths and not drives:
+            label = "Συνδέστε το USB"
+        else:
+            label = f"Μεταφορά στο USB ({len(paths)})"
+        self.usb_button.configure(text=label, state="normal" if drives and paths else "disabled")
+        self.usb_timer = self.window.after(1200, self.scan_usb)
 
     def render(self, *_):
         self.hide_tip()
@@ -596,11 +655,12 @@ class App:
         self.busy = busy
         self.bar.stop()
         self.hide_notice()
-        for button in [*self.buttons, self.entry, self.usb_button]:
+        for button in [*self.buttons, self.entry]:
             button.configure(state="disabled" if busy else "normal")
+        self.usb_button.configure(state="disabled")
 
     def start_usb(self):
-        if self.busy or self.update_dialog:
+        if self.busy or self.update_dialog or not self.usb_targets:
             return
         self.moving = True
         self.set_busy(True)
@@ -624,6 +684,10 @@ class App:
             self.notice("Συνδέστε το USB." if batch else "Δεν υπάρχουν τραγούδια.")
             return
         if len(drives) == 1:
+            if drives != self.usb_targets:
+                self.finish_usb()
+                self.notice("Το USB άλλαξε. Δοκιμάστε ξανά.")
+                return
             self.transfer(drives[0], batch)
             return
 
