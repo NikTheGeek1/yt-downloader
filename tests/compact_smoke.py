@@ -1,10 +1,93 @@
 """Exercise the actual compact Tk window with a temporary library and clipboard."""
 
+import time
 import tkinter as tk
 from tkinter import ttk
 from unittest.mock import patch
 
-from downloader import gui, library
+from downloader import gui, library, usb
+
+
+def usb_smoke(app, root, capture):
+    window = app.window
+    store = root.parent / "UDISK"
+    store.mkdir()
+    drive = usb.Drive(store, "UDISK (E:)", "sample")
+    other = usb.Drive(root.parent / "unused", "USB (F:)", "other")
+    for genre in library.CATEGORIES.values():
+        (root / genre).mkdir()
+        (root / genre / f"{genre}.mp3").write_bytes(b"song")
+    (store / "3-Λαικα").mkdir()
+    (store / "3-Λαικα/Λαικα.mp3").write_bytes(b"old")
+    app.reload()
+    window.update()
+    assert app.usb_button.winfo_ismapped() and app.usb_button.instate(["!disabled"])
+    assert app.usb_button.winfo_height() >= app.px(35)
+    if capture:
+        capture(window, "usb")
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 8
+        while not condition():
+            window.update()
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        window.update()
+
+    def confirm():
+        app.usb_button.invoke()
+        wait_for(lambda: app.usb_dialog)
+        assert app.busy and app.moving
+        assert app.usb_button.instate(["disabled"])
+        return {
+            b.cget("text"): b
+            for frame in app.usb_dialog.winfo_children()
+            for b in frame.winfo_children()
+            if isinstance(b, ttk.Button)
+        }
+
+    with (
+        patch.object(usb, "drives", return_value=[]) as drives,
+        patch.object(usb, "volume_info", return_value=drive),
+        patch.object(gui.messagebox, "showinfo") as info,
+        patch.object(gui.messagebox, "showwarning") as warn,
+    ):
+        app.usb_button.invoke()
+        wait_for(lambda: not app.busy)
+        assert "Συνδέστε" in info.call_args.args[1] and len(usb.songs(root)) == 4
+        drives.return_value = [drive]
+        actions = confirm()
+        assert set(actions) == {"Ακύρωση", "Μεταφορά"}
+        if capture:
+            capture(app.usb_dialog, "usb-confirm")
+        actions["Ακύρωση"].invoke()
+        assert not app.busy and not app.usb_dialog and len(usb.songs(root)) == 4
+        drives.return_value = [other, drive]
+        app.show_search()
+        app.search.set("Λαικα")
+        actions = confirm()
+        assert actions["Μεταφορά"].instate(["disabled"])
+        picker = next(c for c in app.usb_dialog.winfo_children() if isinstance(c, ttk.Combobox))
+        picker.current(1)
+        picker.event_generate("<<ComboboxSelected>>")
+        window.update()
+        assert actions["Μεταφορά"].instate(["!disabled"])
+        actions["Μεταφορά"].invoke()
+        app.check(manual=True)
+        assert app.prompt_due and not app.update_dialog
+        wait_for(lambda: not app.busy)
+        warn.assert_not_called()
+        assert "4 τραγούδια" in info.call_args.args[1]
+        assert not app.files and not usb.songs(root) and not app.search.get()
+        assert app.usb_button.instate(["disabled"])
+        assert app.update_dialog
+        app.defer_update()
+        assert (store / "3-Λαικα/Λαικα.mp3").read_bytes() == b"old"
+        assert (store / "3-Λαικα/Λαικα (2).mp3").read_bytes() == b"song"
+        assert len(list(store.rglob("*.mp3"))) == 5 and not other.root.exists()
+        print(
+            "USB confirmation, cancellation, multiple drives, verified moves and deferred restart passed"
+        )
 
 
 def exercise(window, root, capture=None):
@@ -20,7 +103,7 @@ def exercise(window, root, capture=None):
         window.update()
         width, height = window.winfo_width(), window.winfo_height()
         print(f"Empty library: {width} x {height}")
-        assert width <= app.px(345) and height <= app.px(415)
+        assert width <= app.px(345) and height <= app.px(435)
         assert app.entry.winfo_width() >= width - app.px(24)
         assert not any(isinstance(c, ttk.Menubutton) for c in app.entry.master.winfo_children())
         assert app.library_frame.winfo_ismapped() and app.table.winfo_ismapped()
@@ -28,6 +111,7 @@ def exercise(window, root, capture=None):
         assert app.empty.winfo_ismapped()
         assert app.bar.winfo_ismapped() and app.bar.winfo_height() >= app.px(14)
         assert app.status.get() == "0%"
+        assert app.usb_button.instate(["disabled"])
         assert not app.search_row.winfo_ismapped()
         assert app.placeholder.winfo_ismapped()
         assert app.placeholder.winfo_width() < app.entry.winfo_width()
@@ -77,12 +161,13 @@ def exercise(window, root, capture=None):
         app.progress("Λήψη", 50)
         window.update()
         assert app.bar.winfo_ismapped() and app.busy
+        assert app.usb_button.instate(["disabled"])
         app.update_progress(75)
         assert app.status.get() == "50%" and app.bar["value"] == 50
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
         if capture:
             capture(window, "download")
-        app.checked("1.0.3", False)
+        app.checked("1.0.4", False)
         assert app.update_dialog is None and app.prompt_due
         app.progress("Μετατροπή σε MP3…", None)
         assert str(app.bar["mode"]) == "indeterminate"
@@ -98,7 +183,7 @@ def exercise(window, root, capture=None):
         assert prompt and prompt.winfo_ismapped() and prompt.title() == "Νέα ενημέρωση"
         assert not app.prompt_due
         assert any(
-            "1.0.3" in label.cget("text")
+            "1.0.4" in label.cget("text")
             for label in prompt.winfo_children()
             if isinstance(label, tk.Label)
         )
@@ -120,6 +205,7 @@ def exercise(window, root, capture=None):
         assert app.table.winfo_ismapped() and app.bar.winfo_ismapped()
         assert app.bar["value"] == 0
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
+        usb_smoke(app, root, capture)
         app.check(manual=True)
         window.update()
         actions = {

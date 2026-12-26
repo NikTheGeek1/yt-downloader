@@ -1,5 +1,6 @@
 """Tk desktop UI. Only the Tk thread reads or writes widgets."""
 
+import errno
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, diagnostics, library, updates
+from . import __version__, diagnostics, library, updates, usb
 
 NAVY = "#182941"
 BLUE = "#155ccc"
@@ -50,6 +51,8 @@ class App:
         self.install = install
         self.events = queue.SimpleQueue()
         self.busy = False
+        self.moving = False
+        self.usb_dialog = None
         self.checking = False
         self.restart = False
         self.pending = None
@@ -115,6 +118,19 @@ class App:
             "Genre.TButton",
             background=[("disabled", "#546881"), ("pressed", "#093778"), ("active", "#104998")],
             foreground=[("disabled", WHITE)],
+        )
+        style.configure("USB.Genre.TButton", background="#106848")
+        style.map(
+            "USB.Genre.TButton",
+            background=[("disabled", "#546881"), ("pressed", "#08442e"), ("active", "#0c593d")],
+        )
+        style.configure(
+            "Later.TButton",
+            font=normal,
+            padding=(px(9), px(10)),
+            foreground=NAVY,
+            background="#e4ebf6",
+            borderwidth=0,
         )
         style.configure(
             "Treeview",
@@ -245,13 +261,18 @@ class App:
         self.table.bind("<ButtonPress>", self.hide_tip)
         self.table.bind("<MouseWheel>", self.hide_tip)
         self.tip = self.tip_timer = self.hovered = None
+        self.usb_button = ttk.Button(
+            self.window, text="Μεταφορά στο USB", style="USB.Genre.TButton", command=self.start_usb
+        )
+        self.usb_button.grid(row=5, column=0, sticky="ew", padx=px(10), pady=(0, px(10)))
         self.window.update_idletasks()
         self.min_width = max(px(320), self.choices.winfo_reqwidth() + px(20))
         self.controls_height = (
             row.winfo_reqheight()
             + self.choices.winfo_reqheight()
             + self.feedback.winfo_reqheight()
-            + px(36)
+            + self.usb_button.winfo_reqheight()
+            + px(46)
         )
         self.fit_controls()
 
@@ -359,6 +380,7 @@ class App:
 
     def reload(self):
         self.files = library.tracks(self.folder)
+        self.usb_button.configure(state="normal" if self.files and not self.busy else "disabled")
         self.render()
 
     def render(self, *_):
@@ -419,6 +441,8 @@ class App:
             self.error(exc)
 
     def popup(self, event):
+        if self.moving:
+            return
         self.hide_tip()
         item = self.table.identify_row(event.y)
         if item:
@@ -426,6 +450,8 @@ class App:
             self.menu.tk_popup(event.x_root, event.y_root)
 
     def act(self, delete):
+        if self.moving:
+            return
         selection = self.table.selection()
         if not selection:
             return
@@ -498,6 +524,153 @@ class App:
         self.post(ask)
         return answer.result()
 
+    def set_busy(self, busy):
+        self.busy = busy
+        self.bar.stop()
+        self.hide_notice()
+        for button in [*self.buttons, self.entry, self.usb_button]:
+            button.configure(state="disabled" if busy else "normal")
+
+    def start_usb(self):
+        if self.busy or self.update_dialog:
+            return
+        self.moving = True
+        self.set_busy(True)
+        self.hide_tip()
+        self.progress("Αναζήτηση USB…", None)
+
+        def find():
+            try:
+                batch = usb.songs(self.folder)
+                self.post(self.choose_usb, batch, usb.drives() if batch else [])
+            except Exception as exc:
+                self.post(self.finish_usb, 0, exc)
+
+        threading.Thread(target=find, daemon=True).start()
+
+    def choose_usb(self, batch, drives):
+        self.bar.stop()
+        self.hide_notice()
+        if not batch or not drives:
+            messagebox.showinfo(
+                "Μεταφορά στο USB",
+                "Συνδέστε το USB και δοκιμάστε ξανά."
+                if batch
+                else "Δεν υπάρχουν τραγούδια στις τέσσερις κατηγορίες.",
+                parent=self.window,
+            )
+            self.finish_usb()
+            return
+        px = self.px
+        dialog = self.usb_dialog = self.dialog("Μεταφορά στο USB")
+        count = len(batch)
+        title = "Μεταφορά 1 τραγουδιού" if count == 1 else f"Μεταφορά {count} τραγουδιών"
+        tk.Label(dialog, text=title, bg=WHITE, fg=NAVY, font=(self.font, 13, "bold")).pack(anchor="w")
+        normal = (self.font, 12)
+        if len(drives) == 1:
+            tk.Label(
+                dialog, text=drives[0].label, bg=WHITE, fg=NAVY, font=normal, wraplength=px(270)
+            ).pack(anchor="w", pady=(px(5), 0))
+        else:
+            choice = ttk.Combobox(
+                dialog, values=[d.label for d in drives], state="readonly", font=normal
+            )
+            choice.set("Επιλέξτε USB")
+            choice.pack(fill="x", pady=(px(8), 0))
+        tk.Label(
+            dialog,
+            text="Μετά τη μεταφορά, τα τραγούδια\nθα αφαιρεθούν από τον υπολογιστή.",
+            bg=WHITE,
+            fg=NAVY,
+            font=(self.font, 11),
+            justify="left",
+        ).pack(anchor="w", pady=(px(10), px(16)))
+
+        def confirm():
+            index = 0 if len(drives) == 1 else choice.current()
+            if index < 0:
+                return
+            dialog.destroy()
+            self.usb_dialog = None
+            self.transfer(drives[index], batch)
+
+        actions = tk.Frame(dialog, bg=WHITE)
+        actions.pack(fill="x")
+        cancel = ttk.Button(
+            actions, text="Ακύρωση", style="Later.TButton", width=-1, command=self.finish_usb
+        )
+        cancel.pack(side="left", fill="y", padx=(0, px(8)))
+        move = ttk.Button(actions, text="Μεταφορά", style="USB.Genre.TButton", command=confirm)
+        move.pack(side="right", fill="both", expand=True)
+        if len(drives) > 1:
+            move.configure(state="disabled")
+            choice.bind("<<ComboboxSelected>>", lambda e: move.configure(state="normal"))
+        dialog.protocol("WM_DELETE_WINDOW", self.finish_usb)
+        dialog.bind("<Escape>", lambda e: self.finish_usb())
+        self.present(dialog, cancel)
+
+    def transfer(self, drive, batch):
+        self.progress("USB", 0)
+
+        def work():
+            completed = 0
+            last = 0
+
+            def progress(count, pct):
+                nonlocal completed, last
+                completed = count
+                if pct != last:
+                    self.post(self.progress, "USB", pct)
+                    last = pct
+
+            try:
+                self.post(self.finish_usb, usb.move(drive, batch, progress))
+            except Exception as exc:
+                self.post(self.finish_usb, completed, exc)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_usb(self, count=0, error=None):
+        if self.usb_dialog:
+            self.usb_dialog.destroy()
+            self.usb_dialog = None
+        moved = "Μεταφέρθηκε 1 τραγούδι." if count == 1 else f"Μεταφέρθηκαν {count} τραγούδια."
+        if error:
+            diagnostics.report("library", error)
+            reason = "Ελέγξτε το USB και δοκιμάστε ξανά."
+            if isinstance(error, usb.DriveChanged):
+                reason = "Συνδέστε ξανά το ίδιο USB."
+            elif getattr(error, "errno", None) == errno.ENOSPC or getattr(error, "winerror", None) in (
+                39,
+                112,
+            ):
+                reason = "Δεν υπάρχει αρκετός χώρος στο USB."
+            elif isinstance(error, usb.VerificationFailed):
+                reason = "Δεν επαληθεύτηκε το αντίγραφο στο USB."
+            elif isinstance(error, usb.UnsafePath):
+                reason = "Ελέγξτε τους φακέλους των τραγουδιών."
+            elif isinstance(error, PermissionError):
+                reason = "Κλείστε τυχόν ανοιχτά τραγούδια και ελέγξτε αν το USB επιτρέπει εγγραφή."
+            messagebox.showwarning(
+                "Η μεταφορά σταμάτησε",
+                f"{reason}\n\n{moved}\nΤα υπόλοιπα έμειναν στον υπολογιστή.",
+                parent=self.window,
+            )
+        self.moving = False
+        self.set_busy(False)
+        if count:
+            self.hide_search()
+        self.reload()
+        if count and not error:
+            self.notice("Ολοκληρώθηκε", complete=True)
+            messagebox.showinfo(
+                "Μεταφορά στο USB",
+                f"{moved}\n\nΠριν βγάλετε το USB, κάντε ασφαλή κατάργηση από τα Windows.",
+                parent=self.window,
+            )
+        if self.prompt_due:
+            self.show_update()
+
     def start(self, category):
         if self.busy or self.update_dialog:
             return
@@ -508,11 +681,8 @@ class App:
             self.notice("Χρειάζεται σύνδεσμος YouTube.")
             self.entry.focus_set()
             return
-        self.busy = True
-        self.hide_notice()
+        self.set_busy(True)
         self.progress("Αναζήτηση…", None)
-        for button in [*self.buttons, self.entry]:
-            button.configure(state="disabled")
 
         def work():
             try:
@@ -540,7 +710,7 @@ class App:
         else:
             self.bar.stop()
             self.bar.configure(mode="determinate", value=amount)
-            self.status.set(f"{amount:.0f}%")
+            self.status.set(f"USB {amount:.0f}%" if self.moving else f"{amount:.0f}%")
 
     def hide_notice(self):
         if self.notice_timer:
@@ -558,11 +728,8 @@ class App:
             self.notice_timer = self.window.after(4000, self.hide_notice)
 
     def finish(self, text, error, saved=None):
-        self.busy = False
-        self.bar.stop()
+        self.set_busy(False)
         self.notice(text, complete=saved is not None)
-        for button in [*self.buttons, self.entry]:
-            button.configure(state="normal")
         if saved:
             self.hide_search()
         self.reload()
@@ -631,8 +798,20 @@ class App:
         if manual:
             self.notice("Ο έλεγχος απέτυχε." if failed else f"Ενημερωμένη έκδοση {__version__}")
 
+    def dialog(self, title):
+        dialog = tk.Toplevel(self.window)
+        dialog.withdraw()
+        dialog.title(title)
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        dialog.configure(bg=WHITE, padx=self.px(16), pady=self.px(16))
+        dialog.attributes("-topmost", True)
+        if os.name == "nt":
+            dialog.iconbitmap(str(Path(__file__).with_name("music.ico")))
+        return dialog
+
     def show_update(self):
-        """Prompt once after verification, without interrupting an active song."""
+        """Prompt once after verification, without interrupting an active transfer."""
         if not self.pending or self.update_dialog:
             return
         self.prompt_due = True
@@ -644,13 +823,7 @@ class App:
         self.prompt_due = False
         self.hide_tip()
         px = self.px
-        dialog = self.update_dialog = tk.Toplevel(self.window)
-        dialog.withdraw()
-        dialog.title("Νέα ενημέρωση")
-        dialog.transient(self.window)
-        dialog.resizable(False, False)
-        dialog.configure(bg=WHITE, padx=px(16), pady=px(16))
-        dialog.attributes("-topmost", True)
+        dialog = self.update_dialog = self.dialog("Νέα ενημέρωση")
         tk.Label(
             dialog, text=f"Νέα έκδοση {self.pending}", bg=WHITE, fg=NAVY, font=(self.font, 13, "bold")
         ).pack(anchor="w")
@@ -664,15 +837,6 @@ class App:
         ).pack(anchor="w", pady=(px(6), px(16)))
         actions = tk.Frame(dialog, bg=WHITE)
         actions.pack(fill="x")
-        style = ttk.Style(dialog)
-        style.configure(
-            "Later.TButton",
-            font=(self.font, 11),
-            padding=(px(9), px(10)),
-            foreground=NAVY,
-            background="#e4ebf6",
-            borderwidth=0,
-        )
         later = ttk.Button(
             actions, text="Αργότερα", style="Later.TButton", width=-1, command=self.defer_update
         )
@@ -686,16 +850,19 @@ class App:
         restart.pack(side="right", fill="both", expand=True)
         dialog.protocol("WM_DELETE_WINDOW", self.defer_update)
         dialog.bind("<Escape>", self.defer_update)
+        self.present(dialog, later)
+
+    def present(self, dialog, focus):
         dialog.update_idletasks()
         if self.window.state() == "iconic":
             self.window.deiconify()
         x = self.window.winfo_rootx() + (self.window.winfo_width() - dialog.winfo_reqwidth()) // 2
         y = self.window.winfo_rooty() + (self.window.winfo_height() - dialog.winfo_reqheight()) // 2
-        dialog.geometry(f"+{max(0, x)}+{max(px(32), y)}")
+        dialog.geometry(f"+{max(0, x)}+{max(self.px(32), y)}")
         dialog.deiconify()
         dialog.lift()
         dialog.grab_set()
-        later.focus_set()
+        focus.focus_set()
 
     def defer_update(self, event=None):
         if self.update_dialog:
@@ -705,7 +872,11 @@ class App:
     def close(self, restart=False):
         if self.busy:
             messagebox.showinfo(
-                "Λήψη σε εξέλιξη", "Περιμένετε να ολοκληρωθεί η λήψη.", parent=self.window
+                "Περιμένετε",
+                "Η μεταφορά στο USB είναι σε εξέλιξη."
+                if self.moving
+                else "Περιμένετε να ολοκληρωθεί η λήψη.",
+                parent=self.window,
             )
             return
         self.restart = restart

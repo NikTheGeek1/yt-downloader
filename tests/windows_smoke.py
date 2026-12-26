@@ -18,7 +18,7 @@ from audio_smoke import smoke  # noqa: E402
 from compact_smoke import compact_smoke  # noqa: E402
 from nacl.signing import SigningKey  # noqa: E402
 
-from downloader import __version__, updates  # noqa: E402
+from downloader import __version__, updates, usb  # noqa: E402
 
 
 def signed(data, key):
@@ -80,6 +80,34 @@ def capture(window, name):
     )
 
 
+def fat32(root, volume):
+    drive = usb.volume_info(volume)
+    assert drive.label == f"UDISK ({volume.drive})"
+    assert drive not in usb.drives()  # A virtual fixed disk must never be auto-selected.
+    # Simulate the reported drive type only. Use the actual volume API and filesystem.
+    real_type = usb.ctypes.windll.kernel32.GetDriveTypeW
+    with patch.object(
+        usb.ctypes.windll.kernel32,
+        "GetDriveTypeW",
+        side_effect=lambda path: 2 if Path(path) == volume else real_type(path),
+    ):
+        assert drive in usb.drives()
+    track = root / "Λαικα/Δοκιμή.mp3"
+    audio = track.read_bytes()
+    for folder in ("Νησιώτικα", "Ζεμπεκικα", "Δημοτικά"):
+        (root / folder).mkdir()
+        (root / folder / track.name).write_bytes(audio)
+    assert usb.move(drive, usb.songs(root), lambda *_: None) == 4
+    assert not usb.songs(root)
+    for folder in ("1-Νησιώτικα", "2-Ζεμπεκικα", "3-Λαικα", "4-Δημοτικά"):
+        assert (volume / folder / track.name).read_bytes() == audio
+    track.write_bytes(audio)
+    assert usb.move(drive, usb.songs(root), lambda *_: None) == 1
+    assert not track.exists()
+    assert len(list((volume / "3-Λαικα").iterdir())) == 1
+    print("FAT32 move, four numbered folders, volume identification and exact duplicate passed")
+
+
 def main():
     release = updates.verify((BASE / "latest.json").read_bytes())
     assert release["version"] == __version__
@@ -98,6 +126,8 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         smoke(root)
+        if os.environ.get("TEST_USB"):
+            fat32(root, Path(os.environ["TEST_USB"]))
         compact_smoke(root / "compact", capture if os.environ.get("GITHUB_ACTIONS") else None)
         print("Tk, Greek search, yt-dlp and MP3 playback data passed")
         simulate(root)

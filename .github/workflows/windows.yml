@@ -35,14 +35,11 @@ jobs:
           $p = Start-Process .\YT-Downloader-Setup.exe -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw 'Installer failed' }
           "INSTALL=$env:LOCALAPPDATA\Programs\YTDownloader" >> $env:GITHUB_ENV
-      - name: Verify the installed GUI, audio and updates
+      - name: Verify the installed GUI, audio, FAT32 transfers and updates
         env:
           LIVE: ${{ inputs.live }}
-        run: |
-          $extra = @()
-          if ($env:LIVE -eq 'true') { $extra += '--live' }
-          & "$env:INSTALL\base\python\python.exe" -I -B -X utf8 tests/windows_smoke.py @extra
-          if ($LASTEXITCODE) { throw 'Windows tests failed' }
+          TEST_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tests/test-volume.ps1
       - name: Open and close from the Desktop shortcut
         run: |
           $link = Join-Path ([Environment]::GetFolderPath("Desktop")) "YT Downloader.lnk"
@@ -67,6 +64,8 @@ jobs:
             ${{ runner.temp }}/desktop.png
             ${{ runner.temp }}/download.png
             ${{ runner.temp }}/restart.png
+            ${{ runner.temp }}/usb.png
+            ${{ runner.temp }}/usb-confirm.png
           retention-days: 3
       - name: Check auto-upgrade from the first installer
         if: inputs.live && inputs.tag != 'v1.0.0'

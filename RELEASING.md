@@ -10,7 +10,7 @@ If the recipient has used the script before, press **Ctrl+Shift+O** once and cho
 
 Use a trusted Mac with Python 3.13, Tk, `makensis` (Homebrew), GitHub CLI with repository and workflow access, and the virtual environment described in the README. Keep the 32-byte Ed25519 seed at `~/.config/yt-downloader/updates.key` private, with a secure backup outside the project. Its public half is pinned in the installer. Losing the seed requires redistributing a new base installer. Never place the seed in a GitHub secret, workflow input or release asset.
 
-1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.3`. Commit and push the changes to main.
+1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.4`. Commit and push the changes to main.
 2. Run the following in a clean checkout.
 
 ```sh
@@ -18,6 +18,8 @@ Use a trusted Mac with Python 3.13, Tk, `makensis` (Homebrew), GitHub CLI with r
 ```
 
 This tests and signs the build locally, creates a draft, and invokes the package workflow. The runner must reproduce the exact signed ZIPs before uploading the installer and packages. A Windows runner verifies the setup checksum, installs the app, tests conversion, simulates a signed upgrade and rollback, opens the Desktop shortcut, and tests uninstall. After publication a second Windows test downloads and probes the public OTA package. It also installs v1.0.0 and verifies that the same shortcut launches the new version after an automatic update. Omit `--publish` to leave a tested draft for review. A failed pre-publication check leaves the draft unpublished.
+
+The Windows job also moves generated music to a disposable FAT32 volume. Only its removable drive type is simulated. The UI test exercises cancellation, explicit drive selection and updates arriving during a transfer. For USB failures in Firebase, look for the `library` stage with `usb` in the trace. A `DriveChanged` error means that the selected volume is no longer available at the same drive letter.
 
 For a yt-dlp upgrade, change the pin in `requirements.txt`, then refresh the lock and the local environment before step 1.
 
