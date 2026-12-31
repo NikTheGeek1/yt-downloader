@@ -1,4 +1,4 @@
-"""Small, structured failure reports. Never upload exception text or user input."""
+"""Bounded support events. Never upload exception text, paths or media titles."""
 
 import json
 import os
@@ -18,6 +18,18 @@ URL = "https://yt-downloader-diagnostics.europe-west1.firebasedatabase.app/event
 SESSION = secrets.token_hex(6)
 ROOT = None
 SEEN = set()
+LOCK = threading.RLock()
+METRICS = frozenset(
+    """
+    mount disk fs total_mb free_mb readonly dirty dirty_error cluster_bytes
+    root_files folders folder1 folder2 folder3 folder4 mp3 empty partial other
+    longest unicode_names newest_ms sampled kbps192 kbps320 hz44100 id3v24
+    unknown_header read_errors limited scan_ms history_ok surprise last_surprise_ms
+    io_errors last_io_ms retries last_retry_ms unmapped
+    batch bytes copied skipped verified_bytes elapsed_ms remaining attempt
+    number_error scan_error missing
+""".split()
+)
 REASONS = (
     ("sign in to confirm", "verification_required"),
     ("age-restricted", "age_restricted"),
@@ -55,6 +67,11 @@ def enabled():
 
 
 def set_enabled(value):
+    with LOCK:
+        _set_enabled(value)
+
+
+def _set_enabled(value):
     flag = ROOT / "disabled"
     if value:
         flag.unlink(missing_ok=True)
@@ -108,23 +125,48 @@ def event(stage, exc=None, *, level="error", text="", code=0):
     }
 
 
+def _queue(entry):
+    # Keep the original launcher's queue format across automatic upgrades.
+    pending = sorted(ROOT.glob("*.json"))
+    for old in pending[:-39]:
+        old.unlink(missing_ok=True)
+    path = ROOT / f"{time.time_ns()}-{secrets.token_hex(3)}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(entry), encoding="ascii")
+    tmp.replace(path)
+
+
+def activity(stage, reason, *, exc=None, **metrics):
+    """Keep repeated connections and transfers separate. Only accept numeric measurements."""
+    try:
+        with LOCK:
+            if not enabled() or not re.fullmatch(r"[a-z0-9_]{1,40}", reason):
+                return
+            entry = event(stage, exc, level="warning" if exc else "info")
+            entry["reason"] = reason
+            values = {
+                key: value
+                for key, value in metrics.items()
+                if key in METRICS and type(value) is int and -1 <= value < 2**53
+            }
+            if values:
+                entry["metrics"] = values
+            _queue(entry)
+    except Exception:
+        pass
+
+
 def report(stage, exc=None, **options):
     try:
-        if not enabled():
-            return
-        entry = event(stage, exc, **options)
-        identity = tuple(entry[k] for k in ("stage", "reason", "error", "trace", "code"))
-        if identity in SEEN:
-            return
-        SEEN.add(identity)
-        # Keep a bounded, atomic queue across restarts and offline periods.
-        pending = sorted(ROOT.glob("*.json"))
-        for old in pending[:-39]:
-            old.unlink(missing_ok=True)
-        path = ROOT / f"{time.time_ns()}-{secrets.token_hex(3)}.json"
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(entry), encoding="ascii")
-        tmp.replace(path)
+        with LOCK:
+            if not enabled():
+                return
+            entry = event(stage, exc, **options)
+            identity = tuple(entry[k] for k in ("stage", "reason", "error", "trace", "code"))
+            if identity in SEEN:
+                return
+            SEEN.add(identity)
+            _queue(entry)
     except Exception:
         # Diagnostics must never disrupt the operation being diagnosed.
         pass

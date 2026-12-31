@@ -77,7 +77,7 @@ def fixed_usb(root: Path) -> bool:
         kernel.CloseHandle(handle)
 
 
-def drives() -> list[Drive]:
+def drives(unavailable=None) -> list[Drive]:
     if os.name != "nt":
         return []
     kernel = ctypes.windll.kernel32
@@ -97,6 +97,8 @@ def drives() -> list[Drive]:
             try:
                 result.append(volume_info(root))
             except DriveChanged:
+                if unavailable is not None:
+                    unavailable[root] = ctypes.GetLastError()
                 continue  # An empty slot or a drive removed during discovery.
     finally:
         kernel.SetThreadErrorMode(previous.value, None)
@@ -192,9 +194,9 @@ def _copy(song, folder, drive, progress):
             with target.open("rb") as existing:
                 if stamp[2] and not existing.read(1):
                     raise VerificationFailed()
-            return target, stamp
+            return target, stamp, False
         if stamp[2] == song.size and _equal(source, target):
-            return target, stamp
+            return target, stamp, False
     else:
         raise FileExistsError()
 
@@ -224,7 +226,7 @@ def _copy(song, folder, drive, progress):
         published = _stamp(target)
         if published[2] != song.size:
             raise VerificationFailed()
-        return target, published
+        return target, published, True
 
 
 def _move_one(song, folder, drive, progress):
@@ -232,7 +234,7 @@ def _move_one(song, folder, drive, progress):
     _directory(source.parent)
     if _stamp(source) != song.stamp:
         raise VerificationFailed()
-    target, verified = _copy(song, folder, drive, progress)
+    target, verified, copied = _copy(song, folder, drive, progress)
     if drive is not None:
         drive.check()
     _directory(folder)
@@ -240,6 +242,7 @@ def _move_one(song, folder, drive, progress):
     if _stamp(source) != song.stamp or _stamp(target) != verified:
         raise VerificationFailed()
     source.unlink()
+    return copied
 
 
 def restore_library(music: Path, desktop: Path):
@@ -262,7 +265,7 @@ def restore_library(music: Path, desktop: Path):
         _move_one(song, folder, None, lambda _: None)
 
 
-def move(drive: Drive, batch: list[Song], progress) -> int:
+def move(drive: Drive, batch: list[Song], progress, *, stats=None) -> int:
     """Stop at the first error. Completed songs remain on USB and a retry is safe."""
     total = sum(song.size for song in batch)
     done = 0
@@ -278,7 +281,13 @@ def move(drive: Drive, batch: list[Song], progress) -> int:
         def copying(count):
             progress(index, min(99, int(100 * (done + count) / max(total, 1))))
 
-        _move_one(song, folder, drive, copying)
+        copied = _move_one(song, folder, drive, copying)
+        if stats is not None:
+            if copied:
+                stats["copied"] += 1
+                stats["verified_bytes"] += song.size
+            else:
+                stats["skipped"] += 1
         done += song.size
         progress(index + 1, int(100 * done / total) if total else 100)
     if batch and songs(batch[0].source.parent.parent):

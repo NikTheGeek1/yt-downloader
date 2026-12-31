@@ -18,7 +18,7 @@ from audio_smoke import smoke  # noqa: E402
 from compact_smoke import compact_smoke  # noqa: E402
 from nacl.signing import SigningKey  # noqa: E402
 
-from downloader import __version__, eject, gui, updates, usb  # noqa: E402
+from downloader import __version__, eject, gui, updates, usb, usb_health  # noqa: E402
 
 
 def signed(data, key):
@@ -106,6 +106,15 @@ def fat32(root, volume):
     assert not track.exists()
     assert len(list((volume / "3-Λαικα").iterdir())) == 1
     assert (volume / "3-Λαικα" / track.name).read_bytes() == audio
+    stats = usb_health.volume_stats(volume)
+    assert stats["fs"] == 2 and stats["free_mb"] > 0 and stats["cluster_bytes"] > 0, stats
+    assert stats["disk"] == int(os.environ["TEST_DISK"]), stats
+    # Exercise the actual read-only System query and header parser on Windows.
+    assert usb_health.history(stats["disk"])["history_ok"] == 1
+    counts = usb_health.inventory(drive)
+    assert counts["mp3"] == counts["hz44100"] == counts["kbps320"] == 4, counts
+    assert not counts["read_errors"], counts
+    print("Read-only volume, recent disk events and MP3 measurements passed")
     print("FAT32 move, all four local folders cleared and USB version retained on name match")
 
     # Identify the actual disk using the installed Win32 code. Substitute the

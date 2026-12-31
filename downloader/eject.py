@@ -16,6 +16,10 @@ class EjectFailed(OSError):
     pass
 
 
+class EjectTimeout(EjectFailed):
+    pass
+
+
 class Interface(c.Structure):
     _fields_ = [
         ("size", c.c_uint32),
@@ -138,4 +142,4 @@ def safely_remove(drive):
         if str(drive.root) not in os.listdrives():
             return
         time.sleep(0.1)
-    raise EjectFailed("Ejection timed out")
+    raise EjectTimeout("Ejection timed out")

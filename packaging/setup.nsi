@@ -22,7 +22,7 @@ VIAddVersionKey "LegalCopyright" "YT Downloader contributors"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION Launch
 !define MUI_FINISHPAGE_RUN_TEXT "Άνοιγμα του YT Downloader"
-!define MUI_WELCOMEPAGE_TEXT "Η εφαρμογή θα εγκατασταθεί για τον τρέχοντα χρήστη και θα ενημερώνεται αυτόματα.$\r$\n$\r$\nΓια τεχνική υποστήριξη, τα σφάλματα και οι προειδοποιήσεις αποστέλλονται στο Firebase με τυχαίο κωδικό. Δεν περιλαμβάνονται σύνδεσμοι ή τίτλοι τραγουδιών. Μπορείτε να απενεργοποιήσετε την αποστολή πατώντας F1."
+!define MUI_WELCOMEPAGE_TEXT "Η εφαρμογή θα εγκατασταθεί για τον τρέχοντα χρήστη και θα ενημερώνεται αυτόματα.$\r$\n$\r$\nΓια τεχνική υποστήριξη, αποστέλλονται στο Firebase στοιχεία χρήσης, σφαλμάτων και ελέγχου USB με τυχαίο κωδικό. Δεν περιλαμβάνονται σύνδεσμοι ή τίτλοι τραγουδιών. Μπορείτε να απενεργοποιήσετε την αποστολή πατώντας F1."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

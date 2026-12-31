@@ -1,6 +1,9 @@
 # Create a disposable FAT32 test volume on the hosted Windows runner only.
 $ErrorActionPreference = 'Stop'
 if ($env:TEST_ENVIRONMENT -ne 'github-hosted') { throw 'Requires a hosted test runner' }
+# Keep release checks out of the user's diagnostics.
+New-Item -ItemType Directory -Force -Path "$env:INSTALL\diagnostics" | Out-Null
+New-Item -ItemType File -Force -Path "$env:INSTALL\diagnostics\disabled" | Out-Null
 $image = Join-Path $env:RUNNER_TEMP ("music-" + [guid]::NewGuid() + ".vhd")
 $script = "$image.txt"
 "create vdisk file=`"$image`" maximum=128 type=expandable" | Set-Content -Encoding ascii $script

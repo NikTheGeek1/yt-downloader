@@ -15,12 +15,18 @@
         "version": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{5,20}$/)" },
         "system": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{1,24}$/)" },
         "engine": { ".validate": "newData.isString() && newData.val().matches(/^[0-9.]{1,24}$/)" },
-        "stage": { ".validate": "newData.isString() && newData.val().matches(/^(startup|launcher|rollback|extract|download|convert|save|library|ui|update|worker|python|test)$/)" },
-        "level": { ".validate": "newData.isString() && newData.val().matches(/^(warning|error|fatal)$/)" },
+        "stage": { ".validate": "newData.isString() && newData.val().matches(/^(startup|launcher|rollback|extract|download|convert|save|library|ui|update|worker|python|test|usb|app)$/)" },
+        "level": { ".validate": "newData.isString() && newData.val().matches(/^(info|warning|error|fatal)$/)" },
         "reason": { ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9_]{1,40}$/)" },
         "error": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_]{1,60}$/)" },
         "code": { ".validate": "newData.isNumber() && newData.val() >= -4294967296 && newData.val() <= 4294967296" },
         "trace": { ".validate": "newData.isString() && newData.val().length <= 220 && newData.val().matches(/^[A-Za-z_0-9:,.-]+$/)" },
+        "metrics": {
+          ".validate": "newData.hasChildren()",
+          "$name": {
+            ".validate": "$name.matches(/^(attempt|batch|bytes|cluster_bytes|copied|dirty|dirty_error|disk|elapsed_ms|empty|folder1|folder2|folder3|folder4|folders|free_mb|fs|history_ok|hz44100|id3v24|io_errors|kbps192|kbps320|last_io_ms|last_retry_ms|last_surprise_ms|limited|longest|missing|mount|mp3|newest_ms|number_error|other|partial|read_errors|readonly|remaining|retries|root_files|sampled|scan_error|scan_ms|skipped|surprise|total_mb|unicode_names|unknown_header|unmapped|verified_bytes)$/) && newData.isNumber() && newData.val() >= -1 && newData.val() < 9007199254740992 && newData.val() % 1 === 0"
+          }
+        },
         "$other": { ".validate": false }
       }
     }

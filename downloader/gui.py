@@ -9,11 +9,26 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from concurrent.futures import Future
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, diagnostics, eject, library, updates, usb
+from . import __version__, diagnostics, library, updates, usb, usb_health
+
+SUPPORT_URL = "https://remotedesktop.google.com/support"
+
+
+def open_support():
+    if os.name == "nt":
+        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            if base := os.environ.get(folder):
+                chrome = Path(base) / "Google/Chrome/Application/chrome.exe"
+                if chrome.is_file():
+                    subprocess.Popen([str(chrome), SUPPORT_URL])
+                    return True
+    return webbrowser.open(SUPPORT_URL, new=2)
+
 
 NAVY = "#182941"
 BLUE = "#155ccc"
@@ -69,6 +84,7 @@ class App:
         self.usb_targets = []
         self.usb_timer = None
         self.usb_scanning = False
+        self.monitor = usb_health.Monitor()
         self.library_revision = 0
         self.checking = False
         self.restart = False
@@ -98,6 +114,8 @@ class App:
         window.report_callback_exception = self.callback_error
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.layout()
+        if install:
+            diagnostics.activity("app", "opened")
         self.reload()
         window.bind("<FocusIn>", self.paste_on_focus, add=True)
         self.entry.focus_set()
@@ -239,6 +257,7 @@ class App:
         self.window.bind("<Control-o>", lambda e: self.open_folder())
         self.window.bind("<Control-Shift-O>", lambda e: self.choose())
         self.window.bind("<Control-t>", self.toggle_pin)
+        self.window.bind("<F2>", lambda e: self.remote_support())
         if self.install:
             self.window.bind("<F5>", lambda e: self.check(manual=True))
             if diagnostics.ROOT:
@@ -429,13 +448,37 @@ class App:
         diagnostics.report("ui", value)
         messagebox.showerror("Σφάλμα", str(value)[:650], parent=self.window)
 
+    def remote_support(self):
+        if self.busy or self.update_dialog:
+            return
+        if not messagebox.askokcancel(
+            "Απομακρυσμένη βοήθεια",
+            "Να ανοίξει η βοήθεια της Google;\n\n"
+            "Πατήστε «Δημιουργία κωδικού». Δώστε τον κωδικό μόνο σε άνθρωπο που εμπιστεύεστε. "
+            "Ελέγξτε το email του πριν εγκρίνετε τον πλήρη έλεγχο του υπολογιστή.\n\n"
+            "Για να σταματήσετε, πατήστε «Διακοπή κοινής χρήσης» στο Chrome.",
+            parent=self.window,
+        ):
+            return
+        try:
+            if open_support():
+                self.window.iconify()
+                return
+        except (OSError, webbrowser.Error):
+            pass
+        messagebox.showinfo(
+            "Απομακρυσμένη βοήθεια", "Ανοίξτε στο Chrome το " + SUPPORT_URL, parent=self.window
+        )
+
     def diagnostic_settings(self):
         state = "Ενεργή" if diagnostics.enabled() else "Ανενεργή"
         consent = messagebox.askyesnocancel(
             "Αποστολή διαγνωστικών",
             f"Αποστολή διαγνωστικών · {state}\nΚωδικός υποστήριξης · {diagnostics.device()}\n\n"
-            "Σε περίπτωση προβλήματος αποστέλλονται τεχνικοί κωδικοί σφαλμάτων, εκδόσεις και ο τυχαίος "
-            "κωδικός υποστήριξης στο Firebase. Δεν περιλαμβάνονται σύνδεσμοι, τραγούδια ή διαδρομές αρχείων."
+            f"Έκδοση {__version__} · Firebase\n"
+            "Αποστέλλονται στοιχεία εκκίνησης, λήψεων, σφαλμάτων, σύνδεσης και εξαγωγής USB, "
+            "μετρήσεις αρχείων και ενδείξεις των Windows για τον δίσκο. "
+            "Χωρίς ονόματα αρχείων, συνδέσμους, ήχο ή κωδικούς πρόσβασης."
             "\n\nΝα αποστέλλονται διαγνωστικά;",
             parent=self.window,
         )
@@ -469,7 +512,7 @@ class App:
         def scan():
             try:
                 paths = {song.source for song in usb.songs(folder)} if folder.is_dir() else set()
-                drives = usb.drives() if paths else []
+                drives = self.monitor.discover(bool(paths))
                 self.post(self.usb_scanned, revision, paths, drives)
             except Exception as exc:
                 diagnostics.report("library", exc, level="warning")
@@ -730,12 +773,13 @@ class App:
             def progress(count, pct):
                 nonlocal completed, last
                 completed = count
+                pct = min(99, pct)
                 if pct != last:
                     self.post(self.progress, "USB", pct)
                     last = pct
 
             try:
-                count = usb.move(drive, batch, progress)
+                count = self.monitor.transfer(drive, batch, progress)
             except Exception as exc:
                 self.post(self.finish_usb, completed, exc)
                 return
@@ -744,11 +788,11 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def eject_usb(self, drive, count):
-        self.progress("Εξαγωγή USB…", None)
+        self.progress("Μην βγάλετε το USB", None)
 
         def work():
             try:
-                eject.safely_remove(drive)
+                self.monitor.remove(drive)
             except Exception as exc:
                 self.post(self.eject_failed, drive, count, exc)
                 return
@@ -757,7 +801,6 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def eject_failed(self, drive, count, error):
-        diagnostics.report("library", error, level="warning")
         self.bar.stop()
         self.status.set("Αποτυχία εξαγωγής")
         if messagebox.askretrycancel(
@@ -871,6 +914,7 @@ class App:
         self.set_busy(False)
         self.notice(text, complete=saved is not None)
         if saved:
+            diagnostics.activity("download", "saved")
             self.hide_search()
         self.reload()
         if saved in self.files:

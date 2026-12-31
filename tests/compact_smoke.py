@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 from unittest.mock import patch
 
-from downloader import __version__, gui, library, usb
+from downloader import __version__, eject, gui, library, usb
 
 
 def usb_smoke(app, root, capture):
@@ -49,7 +49,7 @@ def usb_smoke(app, root, capture):
     with (
         patch.object(usb, "drives", return_value=[]) as drives,
         patch.object(usb, "volume_info", return_value=drive),
-        patch.object(gui.eject, "safely_remove") as remove,
+        patch.object(eject, "safely_remove") as remove,
         patch.object(gui.messagebox, "askretrycancel", return_value=False) as retry,
         patch.object(gui.messagebox, "showinfo") as info,
         patch.object(gui.messagebox, "showwarning") as warn,
@@ -140,7 +140,7 @@ def usb_smoke(app, root, capture):
 
         # If Windows refuses removal, distinguish a completed transfer from a safe unplug.
         info.reset_mock()
-        remove.side_effect = gui.eject.EjectFailed()
+        remove.side_effect = eject.EjectFailed()
         track = root / "Νησιώτικα/δοκιμή.mp3"
         track.write_bytes(b"test")
         wait_for(lambda: app.usb_button.instate(["!disabled"]))
@@ -152,7 +152,7 @@ def usb_smoke(app, root, capture):
         assert not track.exists()
         info.assert_not_called()
         retry.return_value = True
-        remove.side_effect = [gui.eject.EjectFailed(), None]
+        remove.side_effect = [eject.EjectFailed(), None]
         track.write_bytes(b"test")
         app.reload()
         start()
@@ -191,6 +191,17 @@ def exercise(window, root, capture=None):
         patch.object(window, "clipboard_get", return_value="") as clipboard,
     ):
         app = gui.App(window)
+        assert window.bind("<F2>")
+        with (
+            patch.object(gui.messagebox, "askokcancel", side_effect=[False, True]),
+            patch.object(gui, "open_support", return_value=True) as launch_support,
+            patch.object(window, "iconify") as minimize,
+        ):
+            app.remote_support()
+            launch_support.assert_not_called()
+            app.remote_support()
+            launch_support.assert_called_once_with()
+            minimize.assert_called_once_with()
         window.deiconify()
         window.update()
         width, height = window.winfo_width(), window.winfo_height()

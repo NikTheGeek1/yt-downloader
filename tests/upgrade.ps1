@@ -12,6 +12,8 @@ if ((Get-FileHash $original).Hash -ne 'ec5e6c28dca1cefe2a3b5d3752d5795e679d92e7b
 }
 $p = Start-Process $original -ArgumentList '/S' -Wait -PassThru
 if ($p.ExitCode -or (Test-Path "$install\updates\$version")) { throw 'Expected a fresh base installation' }
+New-Item -ItemType Directory -Force -Path "$install\diagnostics" | Out-Null
+New-Item -ItemType File -Force -Path "$install\diagnostics\disabled" | Out-Null
 
 function Open-Downloader {
     Start-Process $shortcut
