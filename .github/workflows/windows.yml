@@ -67,6 +67,7 @@ jobs:
             ${{ runner.temp }}/usb.png
             ${{ runner.temp }}/usb-disconnected.png
             ${{ runner.temp }}/usb-picker.png
+            ${{ runner.temp }}/support.png
           retention-days: 3
       - name: Check auto-upgrade from the first installer
         if: inputs.live && inputs.tag != 'v1.0.0'

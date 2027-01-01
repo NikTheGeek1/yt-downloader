@@ -10,7 +10,7 @@ The original script's `Desktop\youtube-downloader\τραγούδια` folder is 
 
 Use a trusted Mac with Python 3.13, Tk, `makensis` (Homebrew), GitHub CLI with repository and workflow access, and the virtual environment described in the README. Keep the 32-byte Ed25519 seed at `~/.config/yt-downloader/updates.key` private, with a secure backup outside the project. Its public half is pinned in the installer. Losing the seed requires redistributing a new base installer. Never place the seed in a GitHub secret, workflow input or release asset.
 
-1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.7`. Commit and push the changes to main.
+1. Make changes, then increase `__version__` in `downloader/__init__.py` to a higher three-part number, for example `1.0.9`. Commit and push the changes to main.
 2. Run the following in a clean checkout.
 
 ```sh
@@ -54,7 +54,7 @@ The dedicated database accepts only schema-limited creates in time-based slots. 
 
 ## USB triage from 1.0.7
 
-On the installed PC, press **F1** for the version, reporting setting and diagnostic ID. Open the app and insert the stick, even with no local music. Leave it online for about a minute for the initial reports. Keep transfers and repairs off the original drive until the music has been backed up. For a live session, **F2** opens [Google's one-time support flow](https://support.google.com/chrome/answer/1649523) after confirmation. The owner approves the helper's account and ends sharing in Chrome. The downloader never handles the access code.
+On the installed PC, press **F1** for the version, reporting setting and diagnostic ID. Open the app and insert the stick, even with no local music. Leave it online for about a minute for the initial reports. Keep transfers and repairs off the original drive until the music has been backed up.
 
 Order reports by client `time`, then group by `device`, `session` and `metrics.mount`. Mount numbers reset at each app start. Receipt time may be much later. Missing data, including an incomplete sequence from closing the app or a full queue, does not prove a removal or successful transfer.
 
@@ -64,3 +64,13 @@ Order reports by client `time`, then group by `device`, `session` and `metrics.m
 - `inventory` counts top-level entries and MP3s in the four numbered folders. The bounded scan samples up to 24 newest MPEG-1 Layer III headers, skipping tag payloads. Rates describe the first frame and may vary in VBR audio. Unknown headers do not establish corruption. Check `limited`, `read_errors`, `scan_error`, zero-length files and partial copies.
 - `transfer_started`, `transfer_complete` and `transfer_failed` give batch size, verified bytes, copied and name-skipped counts. A missing drive letter at failure is a clue. `eject_started` counts attempts. `eject_confirmed` requires Windows to approve PnP removal and the drive letter to disappear. Other outcomes include a veto, a volume change, a timeout and an API failure.
 - `no_longer_visible` can also mean safe removal through Windows. It is not evidence that someone unplugged a stick prematurely. `disk_history` summarizes up to 128 recent System disk events from seven days, scoped by disk number. Look for an increase in `surprise` ([event 157](https://learn.microsoft.com/en-us/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors)), `retries` (153) or `io_errors` (7, 11, 51). Compare the latest event milliseconds with transfer times. Windows reuses disk numbers. Repeated reports can include the same historical events. `history_ok=0` means the query failed. Unmapped events are excluded from matched counts.
+
+## Local USB support from 1.0.8
+
+**F2** opens a local panel and pauses normal app operations. For an incident, select the device and save a music backup to a separate internal drive. The tool reads MP3 and .part files in the root and the four managed folders. Each source file is streamed once, then the PC copy is re-read and verified with SHA-256. Unverified bytes keep an .incomplete suffix. Completed copies retain their original extension. No repair, deletion, automatic ejection or remote-control channel is part of F2.
+
+The optional Firebase summaries use reasons `backup_started` or `check_started` and the corresponding `_complete`, `_partial`, `_cancelled` or `_failed` outcome. Compare `copied` and `verified_bytes` with `mp3 + partial` and `bytes`. File enumeration itself can fail. Always inspect `limited`, `read_errors`, `skipped`, `write_errors` and the local Greek report. The app skips individual unreadable files without retrying, stops for hardware failures, and detects volume replacement. It blocks transfers to a volume with observed read errors for this process.
+
+- `corrupt` counts Windows errors 1392 and 1393. `bad_folder1` through `bad_folder4` count read errors by numbered folder. `scan_error` is a numeric code.
+- `partial` counts all .part entries. `app_parts` counts names matching the .yt- prefix, which is a clue to origin. `part_audio` counts recognized MPEG-1 Layer III headers. `part_frames` counts locally backed-up .part files with continuous MP3 frames.
+- `frame_ok` and `frame_issues` apply to nonempty .mp3 copies. Frame checks are structural and can flag unsupported tags or padding. They cannot establish completeness, successful decoding or stereo compatibility. Checks without backup only examine headers. Filenames, audio bytes, hashes and the local report stay on the PC.

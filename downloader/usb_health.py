@@ -14,6 +14,11 @@ from pathlib import Path
 
 from . import diagnostics, eject, usb
 
+
+class UnsafeVolume(OSError):
+    """This app session has observed a volume error. Allow only read-only support."""
+
+
 # Stable wire values. 0 means an unrecognized filesystem, -1 means unavailable.
 FILESYSTEMS = {"FAT": 1, "FAT32": 2, "EXFAT": 3, "NTFS": 4, "REFS": 5, "RAW": 6}
 FOLDERS = {
@@ -303,6 +308,7 @@ class Monitor:
 
     def __init__(self):
         self.connected = {}
+        self.blocked = set()
         self.unavailable = set()
         self.sequence = 0
         self.lock = threading.Lock()
@@ -342,18 +348,39 @@ class Monitor:
             try:
                 drive.check()
                 stats = volume_stats(drive.root)
+                self.protect(drive, stats)
                 disk = stats["disk"]
                 self.connected[drive.volume] = mount, disk
                 diagnostics.activity("usb", "volume", mount=mount, **stats)
                 collect_history(mount, disk)
-                if diagnostics.enabled() and "scan_error" not in stats:
-                    diagnostics.activity("usb", "inventory", mount=mount, **inventory(drive))
+                if (
+                    diagnostics.enabled()
+                    and "scan_error" not in stats
+                    and drive.volume not in self.blocked
+                ):
+                    summary = inventory(drive)
+                    self.protect(drive, summary)
+                    diagnostics.activity("usb", "inventory", mount=mount, **summary)
             except Exception as exc:
                 diagnostics.activity("usb", "scan_failed", mount=mount, exc=exc)
+
+    def protect(self, drive, stats):
+        if (
+            stats.get("dirty") == 1
+            or stats.get("read_errors")
+            or stats.get("corrupt")
+            or stats.get("scan_error") in (23, 1117, 1392, 1393)
+        ):
+            self.blocked.add(drive.volume)
+
+    def writable(self, drives):
+        return [d for d in drives if d.volume not in self.blocked]
 
     def transfer(self, drive, batch, progress):
         # Wait for an in-flight read-only inspection to close all handles.
         with self.lock:
+            if drive.volume in self.blocked:
+                raise UnsafeVolume()
             mount, _ = self.connected.get(drive.volume, (-1, -1))
             self.attempt = 0
             start = time.monotonic()
@@ -368,6 +395,7 @@ class Monitor:
             try:
                 count = usb.move(drive, batch, progress, stats=stats)
             except Exception as exc:
+                self.protect(drive, {"scan_error": error_code(exc)})
                 missing = -1
                 try:
                     missing = int(str(drive.root) not in os.listdrives())

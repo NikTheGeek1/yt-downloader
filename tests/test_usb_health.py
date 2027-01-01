@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from downloader import diagnostics as d
-from downloader import eject, gui, usb
+from downloader import eject, usb
 from downloader import usb_health as health
 
 
@@ -186,7 +186,14 @@ def test_schema_matches_measurements():
     assert set(rule.split("^(")[1].split(")$")[0].split("|")) == d.METRICS
 
 
-def test_support_only_opens_google_support():
-    with patch.object(gui.webbrowser, "open", return_value=True) as launch:
-        assert gui.open_support()
-        launch.assert_called_once_with("https://remotedesktop.google.com/support", new=2)
+def test_read_error_interlocks_transfer_for_session(setup):
+    drive, monitor, _ = setup
+    with patch.object(health, "inventory", return_value=dict(read_errors=1, scan_error=1392)):
+        monitor.observe([drive], {})
+    assert not monitor.writable([drive])
+    with patch.object(usb, "move") as move, pytest.raises(health.UnsafeVolume):
+        monitor.transfer(drive, [], lambda *_: None)
+    move.assert_not_called()
+    monitor.observe([], {})
+    assert not monitor.writable([drive])
+    assert monitor.writable([usb.Drive(drive.root, "other", "different")])

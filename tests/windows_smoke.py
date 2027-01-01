@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -18,7 +19,7 @@ from audio_smoke import smoke  # noqa: E402
 from compact_smoke import compact_smoke  # noqa: E402
 from nacl.signing import SigningKey  # noqa: E402
 
-from downloader import __version__, eject, gui, updates, usb, usb_health  # noqa: E402
+from downloader import __version__, eject, gui, recovery, updates, usb, usb_health  # noqa: E402
 
 
 def signed(data, key):
@@ -116,6 +117,23 @@ def fat32(root, volume):
     assert not counts["read_errors"], counts
     print("Read-only volume, recent disk events and MP3 measurements passed")
     print("FAT32 move, all four local folders cleared and USB version retained on name match")
+
+    partial = volume / "3-Λαικα/.yt-test.part"
+    partial.write_bytes(audio)
+    dest = root / "backup"
+    dest.mkdir()
+    with patch.object(
+        usb.ctypes.windll.kernel32,
+        "GetDriveTypeW",
+        side_effect=lambda path: 2 if Path(path) == volume else real_type(path),
+    ):
+        backup = recovery.run(drive, root / "music", dest, threading.Event(), lambda *_: None)
+    assert backup.status == "complete", backup.text()
+    assert backup.stats["copied"] == 5 and backup.stats["frame_ok"] == 4, backup.stats
+    assert backup.stats["part_frames"] == backup.stats["app_parts"] == 1, backup.stats
+    assert (backup.folder / "3-Λαικα" / partial.name).read_bytes() == partial.read_bytes() == audio
+    assert (backup.folder / "Αναφορά.txt").is_file()
+    print("Verified local backup and MPEG frame checks from FAT32 passed")
 
     # Identify the actual disk using the installed Win32 code. Substitute the
     # VHD dismount only for the PnP operations which require a physical USB.

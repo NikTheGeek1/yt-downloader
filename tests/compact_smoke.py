@@ -182,6 +182,54 @@ def usb_smoke(app, root, capture):
         print("One-click USB, inline drive selection, safe ejection and deferred restart passed")
 
 
+def support_smoke(app, root, capture):
+    def wait_for(condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            app.window.update()
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        app.window.update()
+
+    drive = usb.Drive(root.parent / "Support", "UDISK (E:)", "support")
+    drive.root.mkdir()
+    track = drive.root / "δοκιμή.part"
+    track.write_bytes(b"partial")
+    with (
+        patch.object(usb, "drives", return_value=[]) as detect,
+        patch.object(usb, "volume_info", return_value=drive),
+        patch.object(gui.usb_health, "volume_stats", return_value={"disk": -1}),
+        patch.object(gui.filedialog, "askdirectory", return_value=""),
+    ):
+        wait_for(lambda: not app.usb_scanning)
+        app.usb_support()
+        panel = app.support
+        wait_for(lambda: not panel.running)
+        assert panel.window.winfo_ismapped() and app.busy
+        assert panel.backup_button.instate(["disabled"])
+        detect.return_value = [drive, usb.Drive(root, "other", "other")]
+        panel.refresh_button.invoke()
+        wait_for(lambda: not panel.running)
+        assert panel.choice.current() == -1 and panel.check_button.instate(["disabled"])
+        panel.choice.current(0)
+        panel.choice.event_generate("<<ComboboxSelected>>")
+        app.window.update()
+        assert panel.backup_button.instate(["!disabled"])
+        panel.backup_button.invoke()
+        assert not panel.running and panel.output is None
+        if capture:
+            capture(panel.window, "support")
+        panel.check_button.invoke()
+        assert panel.running and panel.backup_button.instate(["disabled"])
+        wait_for(lambda: not panel.running)
+        assert "δοκιμή.part" in panel.detail.get("1.0", "end")
+        assert track.read_bytes() == b"partial"
+        panel.close()
+        assert not app.busy and app.support is None
+        wait_for(lambda: not app.usb_scanning)
+        print("F2 native support, empty library, selection, cancel and read-only inspection passed")
+
+
 def exercise(window, root, capture=None):
     root.mkdir(exist_ok=True)
     window.withdraw()
@@ -192,16 +240,6 @@ def exercise(window, root, capture=None):
     ):
         app = gui.App(window)
         assert window.bind("<F2>")
-        with (
-            patch.object(gui.messagebox, "askokcancel", side_effect=[False, True]),
-            patch.object(gui, "open_support", return_value=True) as launch_support,
-            patch.object(window, "iconify") as minimize,
-        ):
-            app.remote_support()
-            launch_support.assert_not_called()
-            app.remote_support()
-            launch_support.assert_called_once_with()
-            minimize.assert_called_once_with()
         window.deiconify()
         window.update()
         width, height = window.winfo_width(), window.winfo_height()
@@ -310,6 +348,7 @@ def exercise(window, root, capture=None):
         assert app.table.winfo_ismapped() and app.bar.winfo_ismapped()
         assert app.bar["value"] == 0
         assert (window.winfo_width(), window.winfo_height()) == (width, height)
+        support_smoke(app, root, capture)
         usb_smoke(app, root, capture)
         app.check(manual=True)
         window.update()

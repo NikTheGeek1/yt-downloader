@@ -28,6 +28,8 @@ METRICS = frozenset(
     io_errors last_io_ms retries last_retry_ms unmapped
     batch bytes copied skipped verified_bytes elapsed_ms remaining attempt
     number_error scan_error missing
+    app_parts part_empty part_audio part_bytes part_errors part_frames corrupt
+    bad_folder1 bad_folder2 bad_folder3 bad_folder4 frame_ok frame_issues processed write_errors
 """.split()
 )
 REASONS = (

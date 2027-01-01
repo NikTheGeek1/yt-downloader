@@ -9,26 +9,11 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-import webbrowser
 from concurrent.futures import Future
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, diagnostics, library, updates, usb, usb_health
-
-SUPPORT_URL = "https://remotedesktop.google.com/support"
-
-
-def open_support():
-    if os.name == "nt":
-        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            if base := os.environ.get(folder):
-                chrome = Path(base) / "Google/Chrome/Application/chrome.exe"
-                if chrome.is_file():
-                    subprocess.Popen([str(chrome), SUPPORT_URL])
-                    return True
-    return webbrowser.open(SUPPORT_URL, new=2)
-
+from . import __version__, diagnostics, library, support, updates, usb, usb_health
 
 NAVY = "#182941"
 BLUE = "#155ccc"
@@ -85,6 +70,7 @@ class App:
         self.usb_timer = None
         self.usb_scanning = False
         self.monitor = usb_health.Monitor()
+        self.support = None
         self.library_revision = 0
         self.checking = False
         self.restart = False
@@ -257,7 +243,7 @@ class App:
         self.window.bind("<Control-o>", lambda e: self.open_folder())
         self.window.bind("<Control-Shift-O>", lambda e: self.choose())
         self.window.bind("<Control-t>", self.toggle_pin)
-        self.window.bind("<F2>", lambda e: self.remote_support())
+        self.window.bind("<F2>", lambda e: self.usb_support())
         if self.install:
             self.window.bind("<F5>", lambda e: self.check(manual=True))
             if diagnostics.ROOT:
@@ -448,27 +434,19 @@ class App:
         diagnostics.report("ui", value)
         messagebox.showerror("Σφάλμα", str(value)[:650], parent=self.window)
 
-    def remote_support(self):
+    def usb_support(self):
         if self.busy or self.update_dialog:
             return
-        if not messagebox.askokcancel(
-            "Απομακρυσμένη βοήθεια",
-            "Να ανοίξει η βοήθεια της Google;\n\n"
-            "Πατήστε «Δημιουργία κωδικού». Δώστε τον κωδικό μόνο σε άνθρωπο που εμπιστεύεστε. "
-            "Ελέγξτε το email του πριν εγκρίνετε τον πλήρη έλεγχο του υπολογιστή.\n\n"
-            "Για να σταματήσετε, πατήστε «Διακοπή κοινής χρήσης» στο Chrome.",
-            parent=self.window,
-        ):
-            return
-        try:
-            if open_support():
-                self.window.iconify()
-                return
-        except (OSError, webbrowser.Error):
-            pass
-        messagebox.showinfo(
-            "Απομακρυσμένη βοήθεια", "Ανοίξτε στο Chrome το " + SUPPORT_URL, parent=self.window
-        )
+        self.hide_tip()
+        self.set_busy(True)
+        self.support = support.Panel(self, open_path)
+
+    def support_closed(self):
+        self.support = None
+        self.set_busy(False)
+        self.reload()
+        if self.prompt_due:
+            self.show_update()
 
     def diagnostic_settings(self):
         state = "Ενεργή" if diagnostics.enabled() else "Ανενεργή"
@@ -531,9 +509,13 @@ class App:
             self.usb_paths = paths
             self.files = library.tracks(self.folder)
             self.render()
+        blocked = bool(drives) and not self.monitor.writable(drives)
+        drives = self.monitor.writable(drives)
         self.usb_targets = drives
         if paths is None:
             label = "Ελέγξτε τους φακέλους"
+        elif blocked:
+            label = "Σφάλμα USB · F2"
         elif paths and not drives:
             label = "Συνδέστε το USB"
         else:
@@ -722,11 +704,13 @@ class App:
     def choose_usb(self, batch, drives):
         self.bar.stop()
         self.hide_notice()
+        single = len(drives) == 1
+        drives = self.monitor.writable(drives)
         if not batch or not drives:
             self.finish_usb()
             self.notice("Συνδέστε το USB." if batch else "Δεν υπάρχουν τραγούδια.")
             return
-        if len(drives) == 1:
+        if single:
             if drives != self.usb_targets:
                 self.finish_usb()
                 self.notice("Το USB άλλαξε. Δοκιμάστε ξανά.")
@@ -734,7 +718,7 @@ class App:
             self.transfer(drives[0], batch)
             return
 
-        # Use the button's space only when there is a real choice to make.
+        # Never silently transfer to a different stick if one is blocked.
         picker = self.usb_picker = tk.Frame(self.window, bg=PAPER)
         picker.place(in_=self.usb_button, relwidth=1, relheight=1)
         cancel = ttk.Button(
@@ -821,6 +805,8 @@ class App:
             reason = "Ελέγξτε το USB και δοκιμάστε ξανά."
             if isinstance(error, usb.DriveChanged):
                 reason = "Συνδέστε ξανά το ίδιο USB."
+            elif isinstance(error, usb_health.UnsafeVolume):
+                reason = "Σφάλμα στο USB. Πατήστε F2 για αντίγραφο ασφαλείας."
             elif isinstance(error, usb.SongsRemaining):
                 reason = "Υπάρχουν νέα τραγούδια. Πατήστε ξανά «Μεταφορά στο USB»."
             elif getattr(error, "errno", None) == errno.ENOSPC or getattr(error, "winerror", None) in (
@@ -1054,6 +1040,9 @@ class App:
             self.update_dialog = None
 
     def close(self, restart=False):
+        if self.support:
+            self.support.window.lift()
+            return
         if self.busy and not self.usb_picker:
             message = "Περιμένετε να ολοκληρωθεί η λήψη."
             if self.recovering:
